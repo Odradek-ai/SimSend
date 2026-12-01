@@ -1,11 +1,14 @@
 import axios from 'axios'
 
+// Where API calls go. The studio is served under a base path
+// (/app/feedback/), so '/api/x' is requested as '/app/feedback/api/x': same
+// origin, through the reverse proxy or the Vite dev proxy. Read at call time.
+export const apiBase = () =>
+  import.meta.env.VITE_API_BASE_URL || (import.meta.env.BASE_URL || '/').replace(/\/$/, '')
+
 // Create axios instance
 const service = axios.create({
-  // Default to a relative base URL so requests are same-origin: this works
-  // behind a reverse proxy (/api -> backend) and through the Vite dev proxy,
-  // instead of pointing a deployed build at the visitor's localhost.
-  baseURL: import.meta.env.VITE_API_BASE_URL || '',
+  baseURL: apiBase(),
   timeout: 300000, // 5-minute timeout (ontology generation may take a long time)
   headers: {
     'Content-Type': 'application/json',
