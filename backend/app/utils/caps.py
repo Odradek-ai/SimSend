@@ -137,14 +137,22 @@ def clamp_rounds(requested: Optional[int]) -> Optional[int]:
 
 
 def ensure_none_running(exclude: Optional[str] = None) -> None:
-    """One running simulation per company (``exclude`` is about to be restarted)."""
+    """One running simulation per company (``exclude`` is about to be restarted).
+
+    Only runs the runner calls starting, running or paused count: a finished
+    simulation whose process waits for interviews doesn't.
+    """
     if not user_scoped():
         return
-    from ..services.simulation_runner import SimulationRunner
+    from ..services.simulation_runner import RunnerStatus, SimulationRunner
     from .ownership import company_of_simulation
     company = current_company()
+    active = (RunnerStatus.STARTING, RunnerStatus.RUNNING, RunnerStatus.PAUSED)
     for sid in SimulationRunner.get_running_simulations():
         if sid == exclude:
+            continue
+        run_state = SimulationRunner.get_run_state(sid)
+        if run_state is not None and run_state.runner_status not in active:
             continue
         if company_of_simulation(sid) == company:
             raise usage.concurrent_cap()
