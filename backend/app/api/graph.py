@@ -573,6 +573,8 @@ def build_graph():
                 )
 
             except Exception as e:
+                # Give the run back first: recording the failure may fail too.
+                caps.refund(charge)
                 error = public_task_error(e, "Graph build failed")
 
                 def mark_failed(p):
@@ -586,7 +588,6 @@ def build_graph():
                     message="Build failed",
                     error=error
                 )
-                caps.refund(charge)
 
         # Submit to the shared bounded job pool
         try:

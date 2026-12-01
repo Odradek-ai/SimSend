@@ -348,3 +348,16 @@ def test_rebuilt_and_reset_projects_lose_every_graph(client, two, zep, monkeypat
 
     assert _delete(client).status_code == 204
     assert sorted(zep) == ['g_1', 'g_2', 'g_a']
+
+
+def test_request_with_identity_headers_is_403(client, two, zep):
+    # Browsers reach the backend only through the proxy, which always adds
+    # these: an internal call never carries them.
+    from app.models.project import ProjectManager
+    for h in ({'X-SimSend-User': 'u_1'}, {'X-SimSend-Company': 'co_a'},
+              {'X-SimSend-User': 'u_1', 'X-SimSend-Company': 'co_a'}):
+        r = _delete(client, headers={**HDR, **h})
+        assert r.status_code == 403
+        assert r.get_json() == {'success': False, 'error': 'Forbidden'}
+    assert ProjectManager.get_project(two['project_id']) is not None
+    assert zep == []

@@ -157,8 +157,8 @@ def generate_report():
             charge = caps.charge_stage(state.project_id, 'report')
             caps.remember_charge(task_id, charge)
         except BaseException:
-            task_manager.fail_task(task_id, "Failed to start report generation")
             caps.refund(charge)
+            task_manager.fail_task(task_id, "Failed to start report generation")
             raise
 
         # Stamped on the report so deleting the company finds it later.
@@ -210,19 +210,20 @@ def generate_report():
                         }
                     )
                 else:
-                    task_manager.fail_task(task_id, report.error or "Report generation failed")
                     caps.refund(charge)
+                    task_manager.fail_task(task_id, report.error or "Report generation failed")
 
             except Exception as e:
-                task_manager.fail_task(task_id, public_task_error(e, "Report generation failed"))
+                # Give the run back first: recording the failure may fail too.
                 caps.refund(charge)
+                task_manager.fail_task(task_id, public_task_error(e, "Report generation failed"))
 
         # Submit to the shared bounded job pool
         try:
             submit_job(run_generate)
         except BaseException:
-            task_manager.fail_task(task_id, "Failed to start report generation")
             caps.refund(charge)
+            task_manager.fail_task(task_id, "Failed to start report generation")
             raise
 
         return jsonify({
