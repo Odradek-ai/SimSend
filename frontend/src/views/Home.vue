@@ -2,7 +2,7 @@
   <div class="home-container">
     <!-- Top Navigation Bar -->
     <nav class="navbar">
-      <div class="nav-brand">MIROFISH</div>
+      <div class="nav-brand"></div>
       <div class="nav-links">
         <a href="https://github.com/666ghj/MiroFish" target="_blank" class="github-link">
           Visit our GitHub <span class="arrow">↗</span>
@@ -18,6 +18,8 @@
             <span class="orange-tag">Versatile Audience Simulation Engine</span>
             <span class="version-text">/ v0.1-preview</span>
           </div>
+
+          <p v-if="isPlatform && usage" class="allowance">{{ allowanceText(usage) }}</p>
 
           <h1 class="main-title">
             Upload Any Brief<br>
@@ -210,6 +212,7 @@
 import { ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import HistoryDatabase from '../components/HistoryDatabase.vue'
+import { isPlatform, usage, allowanceText } from '../platform.js'
 
 const router = useRouter()
 
@@ -324,7 +327,7 @@ const startSimulation = () => {
 
 <style scoped>
 .home-container {
-  min-height: 100vh;
+  min-height: 100%;
   background: var(--white);
   font-family: var(--font-sans);
   color: var(--black);
@@ -415,6 +418,12 @@ const startSimulation = () => {
   color: #999;
   font-weight: 500;
   letter-spacing: 0.5px;
+}
+
+.allowance {
+  font-size: 0.9rem;
+  color: var(--gray-text);
+  margin-bottom: 16px;
 }
 
 .main-title {

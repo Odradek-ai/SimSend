@@ -18,6 +18,11 @@ const service = axios.create({
   }
 })
 
+// platform.js registers a handler here for cap errors (it imports this file,
+// so the dependency points one way only).
+let capHandler = null
+export const setCapHandler = (fn) => { capHandler = fn }
+
 /**
  * Error raised for any failed API call. Carries the HTTP status (if any) and
  * the backend's error payload so callers can show the real message.
@@ -63,12 +68,14 @@ service.interceptors.response.use(
     }
 
     console.error('Response error:', message)
-    return Promise.reject(new ApiError(message, {
+    const apiError = new ApiError(message, {
       status,
       data,
       code: error.code ?? null,
       config: error.config ?? null
-    }))
+    })
+    if (capHandler) capHandler(apiError)
+    return Promise.reject(apiError)
   }
 )
 
