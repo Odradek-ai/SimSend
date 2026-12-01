@@ -570,9 +570,14 @@ class SimulationRunner:
         # ---- Check-and-reserve atomically so two concurrent /start requests
         # can't both pass the check and spawn duplicate subprocesses. ----
         with cls._start_lock:
+            # An in-progress state refuses whether or not a process is live yet:
+            # a start that saved STARTING spawns its process only after this lock
+            # is released. A state left in progress by a previous backend is
+            # loaded as FAILED, and a start that fails sets FAILED, so neither
+            # blocks for ever.
             existing = cls.get_run_state(simulation_id)
-            if existing and existing.runner_status in (RunnerStatus.RUNNING, RunnerStatus.STARTING) \
-                    and cls._live_process(simulation_id) is not None:
+            if existing and existing.runner_status in (
+                    RunnerStatus.STARTING, RunnerStatus.RUNNING, RunnerStatus.PAUSED):
                 raise ValueError(f"Simulation already running: {simulation_id}")
         
             running = [sid for sid in list(cls._processes) if sid != simulation_id and cls._live_process(sid)]
