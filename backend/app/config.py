@@ -54,6 +54,18 @@ class Config:
     # the full API stays open (development / trusted-network behavior).
     ADMIN_API_KEY = os.environ.get('ADMIN_API_KEY')
 
+    # Behind a trusted reverse proxy that authenticates users and sends
+    # X-SimSend-User / X-SimSend-Company. Off = identity headers are ignored.
+    TRUST_PROXY_IDENTITY = os.environ.get('SIMSEND_TRUST_PROXY_IDENTITY', '').strip().lower() in ('on', 'true', '1')
+    # Shared secret for the proxy's internal calls. Empty = those calls are refused.
+    INTERNAL_SECRET = os.environ.get('SIMSEND_INTERNAL_SECRET', '')
+
+    # Free monthly allowance per company (only applied when identity is trusted).
+    FREE_RUNS_PER_MONTH = int(os.environ.get('SIMSEND_FREE_RUNS_PER_MONTH', '1'))
+    FREE_QUESTIONS_PER_MONTH = int(os.environ.get('SIMSEND_FREE_QUESTIONS_PER_MONTH', '10'))
+    FREE_MAX_ROUNDS = int(os.environ.get('SIMSEND_FREE_MAX_ROUNDS', '10'))
+    ONTOLOGY_PER_HOUR = int(os.environ.get('SIMSEND_ONTOLOGY_PER_HOUR', '5'))
+
     # Network exposure. The server binds to loopback unless FLASK_HOST says
     # otherwise (the Docker image sets 0.0.0.0 explicitly). The frontend talks
     # to the API same-origin (Vite proxy in dev, same server in production), so
@@ -129,4 +141,6 @@ class Config:
             errors.append("LLM_API_KEY is not configured")
         if not cls.ZEP_API_KEY:
             errors.append("ZEP_API_KEY is not configured")
+        if cls.INTERNAL_SECRET and len(cls.INTERNAL_SECRET) < 32:
+            errors.append("SIMSEND_INTERNAL_SECRET must be at least 32 characters")
         return errors

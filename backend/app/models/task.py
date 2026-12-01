@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 
 from ..config import Config
 from ..utils.atomic_io import atomic_write_json
+from ..utils.identity import current_company
 from ..utils.logger import get_logger
 
 logger = get_logger('mirofish.tasks')
@@ -169,13 +170,16 @@ class TaskManager:
         task_id = str(uuid.uuid4())
         now = datetime.now()
 
+        metadata = dict(metadata or {})
+        metadata.setdefault('company_id', current_company())
+
         task = Task(
             task_id=task_id,
             task_type=task_type,
             status=TaskStatus.PENDING,
             created_at=now,
             updated_at=now,
-            metadata=metadata or {}
+            metadata=metadata
         )
 
         with self._task_lock:
