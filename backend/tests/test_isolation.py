@@ -179,3 +179,54 @@ def test_admin_sees_ownerless(trusted, client, world):
 def test_trust_off_has_no_gate(client, world):
     r = client.get(f"/api/graph/project/{world['old_project_id']}", headers=CLIENT_HEADERS)
     assert r.status_code == 200
+
+
+class _FakeClient:
+    """Zep stand-in: one node (n_a) in graph g_a; any uuid is fetchable."""
+    def __init__(self):
+        self.edge_calls = 0
+        self.node_calls = 0
+
+
+def _reader_with_fake(monkeypatch):
+    from app.services import zep_entity_reader as zr
+    reader = zr.ZepEntityReader.__new__(zr.ZepEntityReader)
+    reader.client = _FakeClient()
+    reader._call_with_retry = lambda func, operation_name='', **kw: func()
+
+    def get_all_nodes(graph_id):
+        return [{'uuid': 'n_a', 'name': 'A', 'labels': [], 'summary': ''}] \
+            if graph_id == 'g_a' else []
+
+    def get_node_edges(uuid):
+        reader.client.edge_calls += 1
+        return []
+
+    class Node:
+        uuid_ = 'n_a'
+        name = 'A'
+        labels = []
+        summary = ''
+        attributes = {}
+
+    def node_get(uuid_):
+        reader.client.node_calls += 1
+        return Node()
+
+    reader.get_all_nodes = get_all_nodes
+    reader.get_node_edges = get_node_edges
+    reader.client.graph = type('G', (), {'node': type('N', (), {'get': staticmethod(node_get)})})()
+    return reader
+
+
+def test_entity_uuid_from_another_graph_is_not_found(monkeypatch):
+    reader = _reader_with_fake(monkeypatch)
+    assert reader.get_entity_with_context('g_b', 'n_a') is None
+    assert reader.client.node_calls == 0
+    assert reader.client.edge_calls == 0
+
+
+def test_entity_uuid_in_its_own_graph_is_returned(monkeypatch):
+    reader = _reader_with_fake(monkeypatch)
+    entity = reader.get_entity_with_context('g_a', 'n_a')
+    assert entity is not None and entity.uuid == 'n_a'
