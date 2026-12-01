@@ -4,20 +4,7 @@ import pytest
 from flask import g
 
 from app.config import Config
-from tests.conftest import CLIENT_HEADERS
-
-KEY = 'k' * 32
-
-
-@pytest.fixture
-def trusted(monkeypatch):
-    monkeypatch.setattr(Config, 'TRUST_PROXY_IDENTITY', True)
-    monkeypatch.setattr(Config, 'ADMIN_API_KEY', KEY)
-
-
-def as_company(c='co_a', user='u_1'):
-    return {**CLIENT_HEADERS, 'X-SimSend-User': user, 'X-SimSend-Company': c}
-
+from tests.conftest import CLIENT_HEADERS, KEY, as_company
 
 def _seen_identity(app):
     """Run one request and capture g.identity from a teardown."""
