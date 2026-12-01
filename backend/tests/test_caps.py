@@ -639,3 +639,40 @@ def test_failed_report_marks_its_persisted_charge_refunded(trusted, client, worl
     record = TaskManager().get_task(r.get_json()['data']['task_id']).metadata['charge']
     assert record['stage'] == 'report' and record['refunded'] is True
     assert used()['runs']['used'] == 0
+
+
+# ---- Only a simulation that is actually running blocks another ----
+
+def _run_statuses(monkeypatch, statuses):
+    from app.services.simulation_runner import SimulationRunner
+    monkeypatch.setattr(SimulationRunner, 'get_run_state', classmethod(
+        lambda cls, sid: MagicMock(runner_status=statuses[sid]) if sid in statuses else None))
+
+
+def test_finished_simulation_waiting_for_interviews_does_not_block(trusted, client, world, runner,
+                                                                     monkeypatch):
+    from app.services.simulation_runner import RunnerStatus
+    other = other_sim('co_a')
+    runner.running.append(other)  # its process is alive, waiting for interviews
+    for status in (RunnerStatus.STARTING, RunnerStatus.RUNNING, RunnerStatus.PAUSED):
+        _run_statuses(monkeypatch, {other: status})
+        r = start_sim(client, world)
+        assert r.status_code == 429 and r.get_json()['cap'] == 'concurrent', status
+    _run_statuses(monkeypatch, {other: RunnerStatus.COMPLETED})
+    assert start_sim(client, world).status_code == 200
+
+
+def test_used_run_is_reported_before_a_running_simulation(trusted, client, world, runner, monkeypatch):
+    from app.services.simulation_runner import RunnerStatus
+    other = other_sim('co_a')
+    usage.charge_stage('co_a', _project_of_sim(other), 'simulate')
+    runner.running.append(other)
+    _run_statuses(monkeypatch, {other: RunnerStatus.RUNNING})
+    r = start_sim(client, world)
+    assert r.status_code == 429
+    assert r.get_json()['cap'] == 'runs'
+
+
+def _project_of_sim(simulation_id):
+    from app.services.simulation_manager import SimulationManager
+    return SimulationManager().get_simulation(simulation_id).project_id

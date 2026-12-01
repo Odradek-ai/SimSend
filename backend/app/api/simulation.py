@@ -1579,8 +1579,9 @@ def start_simulation():
         # A run that failed on our side doesn't use up `simulate`: the retry is
         # part of the same run.
         caps.forgive_failed_simulation(simulation_id, state.project_id)
-        caps.ensure_none_running(exclude=simulation_id)
+        # The runs limit first: a company that used its run sees that notice.
         caps.check_stage(state.project_id, 'simulate')
+        caps.ensure_none_running(exclude=simulation_id)
 
         force_restarted = False
         
