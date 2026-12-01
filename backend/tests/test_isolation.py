@@ -230,3 +230,82 @@ def test_entity_uuid_in_its_own_graph_is_returned(monkeypatch):
     reader = _reader_with_fake(monkeypatch)
     entity = reader.get_entity_with_context('g_a', 'n_a')
     assert entity is not None and entity.uuid == 'n_a'
+
+
+def _make_b(world):
+    from app.models.project import ProjectManager
+    from app.models.task import TaskManager
+    from app.services.report_agent import Report, ReportManager, ReportStatus
+    from app.services.simulation_manager import SimulationManager
+
+    proj = ProjectManager.create_project('B', company_id='co_b')
+    sim = SimulationManager().create_simulation(project_id=proj.project_id, graph_id='g_b')
+    ReportManager.save_report(Report(
+        report_id='report_b', simulation_id=sim.simulation_id, graph_id='g_b',
+        simulation_requirement='req', status=ReportStatus.COMPLETED))
+    task_id = TaskManager().create_task('t', metadata={'company_id': 'co_b'})
+    return {'project_id': proj.project_id, 'simulation_id': sim.simulation_id,
+            'report_id': 'report_b', 'task_id': task_id}
+
+
+def _ids(payload, key):
+    return {row.get(key) for row in payload['data']}
+
+
+def test_lists_show_only_own_records(trusted, client, world):
+    b = _make_b(world)
+    h = as_company('co_b')
+    cases = [
+        ('/api/graph/project/list', 'project_id'),
+        ('/api/graph/tasks', 'task_id'),
+        ('/api/simulation/list', 'simulation_id'),
+        ('/api/simulation/history', 'simulation_id'),
+        ('/api/report/list', 'report_id'),
+    ]
+    for url, key in cases:
+        r = client.get(url, headers=h)
+        assert r.status_code == 200, url
+        payload = r.get_json()
+        ids = _ids(payload, key)
+        assert ids == {b[key]}, url
+        assert payload['count'] == 1, url
+        assert world['old_project_id'] not in ids
+
+
+def test_lists_unchanged_for_admin(trusted, client, world):
+    _make_b(world)
+    h = {**CLIENT_HEADERS, 'X-Admin-Key': KEY}
+    r = client.get('/api/graph/project/list', headers=h)
+    assert r.get_json()['count'] == 3
+    r = client.get('/api/simulation/list', headers=h)
+    assert r.get_json()['count'] == 2
+    r = client.get('/api/report/list', headers=h)
+    assert r.get_json()['count'] == 2
+
+
+def test_list_limit_counts_only_own(trusted, client, data_dirs):
+    from app.models.project import ProjectManager
+    for i in range(3):
+        ProjectManager.create_project(f'a{i}', company_id='co_a')
+    for i in range(60):
+        ProjectManager.create_project(f'b{i}', company_id='co_b')
+    r = client.get('/api/graph/project/list?limit=50', headers=as_company('co_a'))
+    assert r.get_json()['count'] == 3
+
+
+def test_ontology_generate_stamps_company(trusted, client, data_dirs, monkeypatch):
+    import io
+    from unittest.mock import patch
+    from app.models.project import ProjectManager
+    onto = {'entity_types': [], 'edge_types': [], 'analysis_summary': ''}
+    with patch('app.api.graph.OntologyGenerator.generate', return_value=onto), \
+            patch('app.api.graph.FileParser.extract_text', return_value='text'), \
+            patch('app.api.graph.submit_job'):
+        r = client.post(
+            '/api/graph/ontology/generate',
+            data={'simulation_requirement': 'req',
+                  'files': (io.BytesIO(b'hello'), 'a.txt')},
+            headers=as_company('co_a'), content_type='multipart/form-data')
+    assert r.status_code == 202, r.get_json()
+    pid = r.get_json()['data']['project_id']
+    assert ProjectManager.get_project(pid).company_id == 'co_a'
