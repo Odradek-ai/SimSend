@@ -152,6 +152,22 @@ def charge_stage(company: str, project_id: str, stage: str) -> Charge:
         return Charge(company, project_id, stage, True, month)
 
 
+def check_stage(company: str, project_id: str, stage: str) -> None:
+    """Raise ``CapReached('runs')`` if ``charge_stage`` would; changes nothing."""
+    if stage not in STAGES:
+        raise ValueError(f'Unknown stage: {stage}')
+    with ProjectManager.locked():
+        project = ProjectManager.get_project(project_id)
+        if project is None:
+            return
+        stages = list(project.run_stages or [])
+        if stages and stage not in stages:
+            return
+        bucket = _load().get(company, {}).get(month_key(), {})
+        if int(bucket.get('runs', 0)) + 1 > Config.FREE_RUNS_PER_MONTH:
+            raise _cap('runs')
+
+
 def refund(charge: Charge) -> None:
     """Undo a charge. Safe to call more than once: only the first call acts."""
     with ProjectManager.locked():

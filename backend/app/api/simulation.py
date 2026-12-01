@@ -657,6 +657,12 @@ def prepare_simulation():
                 )
                 
                 # Task completed
+                if charge is not None and result_state.status == SimulationStatus.FAILED:
+                    # e.g. the graph has no matching entities: nothing was prepared.
+                    task_manager.fail_task(task_id, result_state.error or "Failed to prepare simulation")
+                    caps.refund(charge)
+                    return
+
                 task_manager.complete_task(
                     task_id,
                     result=result_state.to_simple_dict()
@@ -1562,6 +1568,12 @@ def start_simulation():
                 "error": f"Simulation does not exist: {simulation_id}"
             }), 404
 
+        # Limits for signed-in users, decided before anything is stopped, wiped
+        # or rewritten: a refusal must leave the simulation as it was. The
+        # simulation being restarted doesn't count as another running one.
+        caps.ensure_none_running(exclude=simulation_id)
+        caps.check_stage(state.project_id, 'simulate')
+
         force_restarted = False
         
         # Smart status handling: allow restart if preparation is complete
@@ -1627,9 +1639,7 @@ def start_simulation():
             
             logger.info(f"Graph memory update enabled: simulation_id={simulation_id}, graph_id={graph_id}")
         
-        # Limits for signed-in users: one running simulation per company, then
-        # the run is counted just before the runner is called.
-        caps.ensure_none_running()
+        # The run is counted just before the runner is called.
         charge = caps.charge_stage(state.project_id, 'simulate')
         try:
             run_state = SimulationRunner.start_simulation(

@@ -22,6 +22,12 @@ def charge_stage(project_id: Optional[str], stage: str) -> Optional[usage.Charge
     return usage.charge_stage(current_company(), project_id, stage)
 
 
+def check_stage(project_id: Optional[str], stage: str) -> None:
+    """Raise CapReached if charging ``stage`` would; nothing is changed."""
+    if user_scoped() and project_id:
+        usage.check_stage(current_company(), project_id, stage)
+
+
 def refund(charge: Optional[usage.Charge]) -> None:
     if charge is not None:
         usage.refund(charge)
@@ -72,13 +78,15 @@ def clamp_rounds(requested: Optional[int]) -> Optional[int]:
     return min(requested or Config.FREE_MAX_ROUNDS, Config.FREE_MAX_ROUNDS)
 
 
-def ensure_none_running() -> None:
-    """One running simulation per company."""
+def ensure_none_running(exclude: Optional[str] = None) -> None:
+    """One running simulation per company (``exclude`` is about to be restarted)."""
     if not user_scoped():
         return
     from ..services.simulation_runner import SimulationRunner
     from .ownership import company_of_simulation
     company = current_company()
     for sid in SimulationRunner.get_running_simulations():
+        if sid == exclude:
+            continue
         if company_of_simulation(sid) == company:
             raise usage.concurrent_cap()
