@@ -353,3 +353,22 @@ def test_untrusted_start_is_not_clamped_or_charged(client, world, runner):
     assert r.status_code == 200
     assert runner.call_args.kwargs['max_rounds'] == 50
     assert used()['runs']['used'] == 0
+
+
+def test_interview_env_not_running_refunds(trusted, client, world, interviews, monkeypatch):
+    for m in interviews.values():
+        m.return_value = {'success': False, 'error': 'environment not running'}
+    h = as_company('co_a')
+    sim = world['simulation_id']
+    from app.services.simulation_manager import SimulationManager
+    monkeypatch.setattr(SimulationManager, 'get_simulation_config',
+                        lambda self, sid: {'agent_configs': [{}] * 3})
+    calls = [
+        ('/api/simulation/interview', {'simulation_id': sim, 'agent_id': 0, 'prompt': 'hi'}),
+        ('/api/simulation/interview/batch', {'simulation_id': sim, 'interviews': [
+            {'agent_id': 0, 'prompt': 'a'}, {'agent_id': 1, 'prompt': 'b'}]}),
+        ('/api/simulation/interview/all', {'simulation_id': sim, 'prompt': 'hi'}),
+    ]
+    for path, body in calls:
+        client.post(path, json=body, headers=h)
+        assert used()['questions']['used'] == 0, path
