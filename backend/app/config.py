@@ -54,6 +54,18 @@ class Config:
     # the full API stays open (development / trusted-network behavior).
     ADMIN_API_KEY = os.environ.get('ADMIN_API_KEY')
 
+    # Behind a trusted reverse proxy that authenticates users and sends
+    # X-SimSend-User / X-SimSend-Company. Off = identity headers are ignored.
+    TRUST_PROXY_IDENTITY = os.environ.get('SIMSEND_TRUST_PROXY_IDENTITY', '').strip().lower() in ('on', 'true', '1')
+    # Shared secret for the proxy's internal calls. Empty = those calls are refused.
+    INTERNAL_SECRET = os.environ.get('SIMSEND_INTERNAL_SECRET', '')
+
+    # Free monthly allowance per company (only applied when identity is trusted).
+    FREE_RUNS_PER_MONTH = int(os.environ.get('SIMSEND_FREE_RUNS_PER_MONTH', '1'))
+    FREE_QUESTIONS_PER_MONTH = int(os.environ.get('SIMSEND_FREE_QUESTIONS_PER_MONTH', '10'))
+    FREE_MAX_ROUNDS = int(os.environ.get('SIMSEND_FREE_MAX_ROUNDS', '10'))
+    ONTOLOGY_PER_HOUR = int(os.environ.get('SIMSEND_ONTOLOGY_PER_HOUR', '5'))
+
     # Network exposure. The server binds to loopback unless FLASK_HOST says
     # otherwise (the Docker image sets 0.0.0.0 explicitly). The frontend talks
     # to the API same-origin (Vite proxy in dev, same server in production), so
@@ -85,20 +97,6 @@ class Config:
     REPORTS_DIR = os.path.join(UPLOAD_FOLDER, 'reports')
     TASKS_DIR = os.path.join(UPLOAD_FOLDER, 'tasks')
 
-    # Early-access sign-ups from the landing page (/). The list is only
-    # readable through /api/signup/list, which requires ADMIN_API_KEY.
-    SIGNUPS_FILE = os.path.join(UPLOAD_FOLDER, 'signups.json')
-    MAX_SIGNUPS = int(os.environ.get('SIMSEND_MAX_SIGNUPS', '10000'))
-    # Per client IP. Behind a reverse proxy every visitor shares the proxy's
-    # IP, so keep this generous.
-    SIGNUP_RATE_LIMIT = int(os.environ.get('SIMSEND_SIGNUP_RATE_LIMIT', '20'))
-    SIGNUP_RATE_WINDOW_SECONDS = 600
-
-    # Umami analytics for the landing page, served to it by /api/site-config.
-    # Tracking is off unless both are set.
-    UMAMI_SCRIPT_URL = os.environ.get('UMAMI_SCRIPT_URL', '').strip()
-    UMAMI_WEBSITE_ID = os.environ.get('UMAMI_WEBSITE_ID', '').strip()
-
     # Resource limits for client-supplied parameters.
     MAX_CONCURRENT_SIMULATIONS = max(1, int(os.environ.get('SIMSEND_MAX_CONCURRENT_SIMULATIONS', '2')))
     MAX_SIMULATION_ROUNDS = int(os.environ.get('SIMSEND_MAX_SIMULATION_ROUNDS', '1000'))
@@ -129,4 +127,6 @@ class Config:
             errors.append("LLM_API_KEY is not configured")
         if not cls.ZEP_API_KEY:
             errors.append("ZEP_API_KEY is not configured")
+        if cls.INTERNAL_SECRET and len(cls.INTERNAL_SECRET) < 32:
+            errors.append("SIMSEND_INTERNAL_SECRET must be at least 32 characters")
         return errors

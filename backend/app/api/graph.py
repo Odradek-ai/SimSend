@@ -15,6 +15,9 @@ from ..services.text_processor import TextProcessor
 from ..utils.file_parser import FileParser
 from ..utils.logger import get_logger
 from ..utils.jobs import submit_job
+from ..utils import caps
+from ..utils.identity import current_company
+from ..utils.ownership import visible_only
 from ..utils.validation import InputError, parse_bool, parse_int, query_int
 from ..models.task import TaskManager, TaskStatus
 from ..models.project import ProjectManager, ProjectStatus
@@ -51,6 +54,8 @@ def get_project(project_id: str):
         "data": project.to_dict()
     })
 
+_ALL = 1_000_000
+
 
 @graph_bp.route('/project/list', methods=['GET'])
 def list_projects():
@@ -61,7 +66,9 @@ def list_projects():
         limit = query_int('limit', default=50, minimum=1, maximum=500)
     except InputError as e:
         return error_response(e, "Invalid parameters")
-    projects = ProjectManager.list_projects(limit=limit)
+    # Filter before the limit, so other companies' newer projects can't push
+    # the caller's own off the list.
+    projects = visible_only(ProjectManager.list_projects(limit=_ALL), lambda p: p.company_id)[:limit]
 
     return jsonify({
         "success": True,
@@ -98,7 +105,7 @@ def reset_project(project_id: str):
         # Reset to ontology-generated state. Clearing graph_build_task_id also
         # tells an in-flight build worker that it has been superseded.
         project.status = ProjectStatus.ONTOLOGY_GENERATED if project.ontology else ProjectStatus.CREATED
-        project.graph_id = None
+        project.forget_graph()
         project.graph_build_task_id = None
         project.error = None
 
@@ -172,8 +179,10 @@ def generate_ontology():
                 "error": "Please upload at least one document file"
             }), 400
 
+        caps.ontology_allowed()
+
         # Create project
-        project = ProjectManager.create_project(name=project_name)
+        project = ProjectManager.create_project(name=project_name, company_id=current_company())
         project.simulation_requirement = simulation_requirement
         logger.info(f"Created project: {project.project_id}")
 
@@ -419,21 +428,31 @@ def build_graph():
                     "error": "Ontology definition not found"
                 }), 400
 
-            task_id = task_manager.create_task(
-                "graph_build",
-                metadata={"description": f"Build graph: {graph_name}", "project_id": project_id}
-            )
-            logger.info(f"Created graph build task: task_id={task_id}, project_id={project_id}")
+            charge = caps.charge_stage(project_id, 'graph')
+            try:
+                if charge is not None:
+                    # The charge updated the stored project; work from that copy.
+                    project = ProjectManager.get_project(project_id)
 
-            # A new task id supersedes any build still running for this project
-            # (force rebuild); that worker notices and stops writing.
-            project.status = ProjectStatus.GRAPH_BUILDING
-            project.graph_id = None
-            project.error = None
-            project.graph_build_task_id = task_id
-            project.chunk_size = chunk_size
-            project.chunk_overlap = chunk_overlap
-            ProjectManager.save_project(project)
+                task_id = task_manager.create_task(
+                    "graph_build",
+                    metadata={"description": f"Build graph: {graph_name}", "project_id": project_id}
+                )
+                caps.remember_charge(task_id, charge)
+                logger.info(f"Created graph build task: task_id={task_id}, project_id={project_id}")
+
+                # A new task id supersedes any build still running for this project
+                # (force rebuild); that worker notices and stops writing.
+                project.status = ProjectStatus.GRAPH_BUILDING
+                project.forget_graph()
+                project.error = None
+                project.graph_build_task_id = task_id
+                project.chunk_size = chunk_size
+                project.chunk_overlap = chunk_overlap
+                ProjectManager.save_project(project)
+            except BaseException:
+                caps.refund(charge)
+                raise
 
         def update_if_current(mutate):
             """Apply ``mutate`` to the project only while this build is still
@@ -449,6 +468,8 @@ def build_graph():
             builder = None
 
             def abandon(reason):
+                # Superseding a build (reset, rebuild, delete) is the user's
+                # choice, so the run stays used; only our failures give it back.
                 build_logger.info(f"[{task_id}] {reason}; stopping")
                 task_manager.fail_task(task_id, reason)
                 # Best effort: don't leave an orphaned Zep graph behind.
@@ -552,6 +573,8 @@ def build_graph():
                 )
 
             except Exception as e:
+                # Give the run back first: recording the failure may fail too.
+                caps.refund(charge)
                 error = public_task_error(e, "Graph build failed")
 
                 def mark_failed(p):
@@ -567,7 +590,11 @@ def build_graph():
                 )
 
         # Submit to the shared bounded job pool
-        submit_job(build_task)
+        try:
+            submit_job(build_task)
+        except BaseException:
+            caps.refund(charge)
+            raise
 
         return jsonify({
             "success": True,
@@ -609,7 +636,8 @@ def list_tasks():
     List all tasks
     """
     # list_tasks() already returns a list of dicts (not Task objects).
-    tasks = TaskManager().list_tasks()
+    tasks = visible_only(
+        TaskManager().list_tasks(), lambda t: (t.get('metadata') or {}).get('company_id'))
 
     return jsonify({
         "success": True,

@@ -1,11 +1,14 @@
 import axios from 'axios'
 
+// Where API calls go. The studio is served under a base path
+// (/app/feedback/), so '/api/x' is requested as '/app/feedback/api/x': same
+// origin, through the reverse proxy or the Vite dev proxy. Read at call time.
+export const apiBase = () =>
+  import.meta.env.VITE_API_BASE_URL || (import.meta.env.BASE_URL || '/').replace(/\/$/, '')
+
 // Create axios instance
 const service = axios.create({
-  // Default to a relative base URL so requests are same-origin: this works
-  // behind a reverse proxy (/api -> backend) and through the Vite dev proxy,
-  // instead of pointing a deployed build at the visitor's localhost.
-  baseURL: import.meta.env.VITE_API_BASE_URL || '',
+  baseURL: apiBase(),
   timeout: 300000, // 5-minute timeout (ontology generation may take a long time)
   headers: {
     'Content-Type': 'application/json',
@@ -14,6 +17,11 @@ const service = axios.create({
     'X-SimSend-Client': '1'
   }
 })
+
+// platform.js registers a handler here for cap errors (it imports this file,
+// so the dependency points one way only).
+let capHandler = null
+export const setCapHandler = (fn) => { capHandler = fn }
 
 /**
  * Error raised for any failed API call. Carries the HTTP status (if any) and
@@ -60,12 +68,14 @@ service.interceptors.response.use(
     }
 
     console.error('Response error:', message)
-    return Promise.reject(new ApiError(message, {
+    const apiError = new ApiError(message, {
       status,
       data,
       code: error.code ?? null,
       config: error.config ?? null
-    }))
+    })
+    if (capHandler) capHandler(apiError)
+    return Promise.reject(apiError)
   }
 )
 

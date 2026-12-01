@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 
 from ..config import Config
 from ..utils.atomic_io import atomic_write_json
+from ..utils.identity import current_company
 from ..utils.logger import get_logger
 
 logger = get_logger('mirofish.tasks')
@@ -169,13 +170,16 @@ class TaskManager:
         task_id = str(uuid.uuid4())
         now = datetime.now()
 
+        metadata = dict(metadata or {})
+        metadata.setdefault('company_id', current_company())
+
         task = Task(
             task_id=task_id,
             task_type=task_type,
             status=TaskStatus.PENDING,
             created_at=now,
             updated_at=now,
-            metadata=metadata or {}
+            metadata=metadata
         )
 
         with self._task_lock:
@@ -249,6 +253,15 @@ class TaskManager:
             if significant or time.monotonic() - last >= _PERSIST_INTERVAL_SECONDS:
                 self._persist(task)
 
+    def set_metadata(self, task_id: str, key: str, value) -> None:
+        """Set one metadata entry and persist it immediately."""
+        with self._task_lock:
+            task = self._tasks.get(task_id)
+            if not task:
+                return
+            task.metadata[key] = value
+            self._persist(task)
+
     def complete_task(self, task_id: str, result: Dict):
         """Mark task as completed"""
         self.update_task(
@@ -275,6 +288,18 @@ class TaskManager:
             if task_type:
                 tasks = [t for t in tasks if t.task_type == task_type]
             return [t.to_dict() for t in sorted(tasks, key=lambda x: x.created_at, reverse=True)]
+
+    def delete_task(self, task_id: str) -> bool:
+        """Remove a task from memory and disk. True if it existed."""
+        with self._task_lock:
+            existed = self._tasks.pop(task_id, None) is not None
+            self._last_persist.pop(task_id, None)
+            try:
+                os.remove(self._task_path(task_id))
+                existed = True
+            except OSError:
+                pass
+            return existed
 
     def cleanup_old_tasks(self, max_age_hours: int = 24):
         """Clean up old finished tasks (memory and disk)"""

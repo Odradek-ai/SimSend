@@ -14,6 +14,7 @@ from flask import abort, send_from_directory
 
 from app import create_app
 from app.config import Config
+from app.utils.prefix import strip_prefix
 
 # Fail fast (the container restarts visibly) instead of serving an app that
 # errors on the first LLM/Zep call.
@@ -45,6 +46,11 @@ if os.path.isfile(os.path.join(FRONTEND_DIST_DIR, 'index.html')):
             abort(404)
         # History-mode routes (/process/<id>, /report/<id>, ...) -> index.html
         return send_from_directory(FRONTEND_DIST_DIR, 'index.html')
+
+# The built frontend lives under /app/feedback/. Behind the platform's nginx the
+# prefix is already stripped; when run standalone it arrives intact, so accept
+# both. Wrapping wsgi_app keeps `app` itself a Flask app.
+app.wsgi_app = strip_prefix(app.wsgi_app, '/app/feedback')
 
 
 if __name__ == '__main__':

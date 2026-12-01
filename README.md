@@ -129,8 +129,8 @@ npm run setup:backend   # Python dependencies (auto-creates virtualenv)
 npm run dev
 ```
 
-- Frontend: `http://localhost:3000`
-- Backend API: `http://localhost:5001`
+- Studio: `http://localhost:3000/app/feedback/` (the frontend is served under this base path)
+- Backend API: `http://localhost:5001` (the dev server proxies `/app/feedback/api/...` to it as `/api/...`)
 
 Ports already in use? Set `FRONTEND_PORT` and/or `FLASK_PORT` in `.env` — the dev server, its `/api` proxy, and docker-compose all follow them.
 
@@ -141,37 +141,35 @@ npm run backend    # Backend only
 npm run frontend   # Frontend only
 ```
 
-Both dev servers listen on `localhost` only. To reach them from another machine, set `FLASK_HOST=0.0.0.0` / `FRONTEND_HOST=0.0.0.0` — and set `ADMIN_API_KEY`, since the API has no user accounts.
+Both dev servers listen on `localhost` only. To reach them from another machine, set `FLASK_HOST=0.0.0.0` / `FRONTEND_HOST=0.0.0.0` — and set `ADMIN_API_KEY`, since a plain local run has no user accounts.
+
+To try platform mode locally, set `SIMSEND_TRUST_PROXY_IDENTITY=on` for the backend and `SIMSEND_DEV_COMPANY=co_0123456789ab` for the dev server. The dev proxy then adds the identity headers (`X-SimSend-Company` and `X-SimSend-User: dev_user`) to every proxied request. Dev only.
 
 ### Production (no dev servers)
 
 ```bash
-npm start    # builds the frontend, then serves UI + API with waitress on http://localhost:5001
+npm start    # builds the frontend, then serves UI + API with waitress on http://localhost:5001 (open http://127.0.0.1:5001/app/feedback/)
 ```
 
 ### Docker
 
 ```bash
 cp .env.example .env    # Configure API keys
-docker compose up -d    # UI + API on http://localhost:5001
+docker compose up -d    # UI + API on http://127.0.0.1:5001/app/feedback/
 ```
 
 The image builds the frontend and serves it from the backend with waitress, runs as a non-root user (uid 1000), and persists `backend/uploads` and `backend/logs`. The port is published on `127.0.0.1` only; set `BIND_ADDRESS=0.0.0.0` to expose it (put it behind a reverse proxy and set `ADMIN_API_KEY`). On Linux, make sure the mounted `backend/uploads` and `backend/logs` directories are writable by uid 1000.
 
-### Landing page, sign-ups and analytics
+### Running behind SimSend platform
 
-`/` is the public landing page: a short, benefit-led page for marketers that ends with an early-access form. The app itself is at `/studio`. (`/welcome` and `/marketing`, earlier landing page addresses, redirect to `/`.)
+SimSend's studio can sit behind a platform that signs users in. The platform's reverse proxy serves the studio at `/app/feedback/`, strips that prefix before forwarding to Flask, and sends two headers on every request: `X-SimSend-User` and `X-SimSend-Company` (each `A-Z a-z 0-9 _ -`, up to 128 characters).
 
-Sign-ups are saved to `backend/uploads/signups.json`, one record per email address. To read them, set `ADMIN_API_KEY` and call:
+- **Trust mode.** Set `SIMSEND_TRUST_PROXY_IDENTITY=on` (`on`, `true` or `1`) to believe those headers. Then every `/api/...` request needs them (otherwise 401), each company sees only its own projects, simulations and reports, and monthly free limits apply: `SIMSEND_FREE_RUNS_PER_MONTH` (default 1), `SIMSEND_FREE_QUESTIONS_PER_MONTH` (10), `SIMSEND_FREE_MAX_ROUNDS` (10) and `SIMSEND_ONTOLOGY_PER_HOUR` (5). With trust off (the default) none of this applies. Only enable it when the app is reachable solely through the proxy.
+- **Admin key.** With trust on, `ADMIN_API_KEY` (`X-Admin-Key`) works only from loopback inside the container and only on requests without identity headers.
+- **`GET /api/usage`** returns the company's runs and questions used this month, the free allowance, and the date it resets.
+- **`DELETE /internal/company/<id>`** removes everything a company owns. It needs `X-SimSend-Internal: <SIMSEND_INTERNAL_SECRET>` (at least 32 characters) and answers 204, also for unknown companies. Without the secret set it answers 503.
 
-```bash
-curl -H "X-Admin-Key: $ADMIN_API_KEY" http://localhost:5001/api/signup/list              # JSON
-curl -H "X-Admin-Key: $ADMIN_API_KEY" "http://localhost:5001/api/signup/list?format=csv"  # CSV
-```
-
-To track the landing page with [Umami](https://umami.is), add a website in your Umami dashboard and set `UMAMI_SCRIPT_URL` and `UMAMI_WEBSITE_ID` in `.env` (a restart is enough, no rebuild). Only the landing page is tracked, never the app: page views plus the events `cta-click` (which button), `signup` and `signup-error`. No names or emails are sent. With either setting empty, nothing is loaded.
-
-The example run on the landing page is illustrative content (`frontend/src/components/landing/content.js`); replace it with a recorded run before relying on it.
+The source is AGPL-3.0: https://github.com/Odradek-ai/SimSend
 
 ### Tests
 
@@ -182,7 +180,7 @@ npm run lint # frontend ESLint
 
 ## Usage
 
-1. **Open** `http://localhost:3000/studio` (dev) or `http://localhost:5001/studio` (`npm start` / Docker)
+1. **Open** `http://localhost:3000/app/feedback/` (dev) or `http://127.0.0.1:5001/app/feedback/` (`npm start` / Docker)
 2. **Upload** one or more market research documents (PDF, Markdown, TXT)
 3. **Describe** your campaign brief — e.g., *"Simulate consumer reactions to a new eco-friendly packaging launch for our premium skincare line targeting young urban professionals"*
 4. **Click** "Launch Simulation Engine" and follow the 5-step workflow

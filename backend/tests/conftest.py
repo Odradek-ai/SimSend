@@ -21,6 +21,19 @@ os.environ.setdefault('LLM_API_KEY', 'test-key')
 os.environ.setdefault('ZEP_API_KEY', 'test-key')
 
 CLIENT_HEADERS = {'X-SimSend-Client': '1'}
+KEY = 'k' * 32
+
+
+@pytest.fixture
+def trusted(monkeypatch):
+    """Trust the proxy's identity headers and set an admin key."""
+    from app.config import Config
+    monkeypatch.setattr(Config, 'TRUST_PROXY_IDENTITY', True)
+    monkeypatch.setattr(Config, 'ADMIN_API_KEY', KEY)
+
+
+def as_company(c='co_a', user='u_1'):
+    return {**CLIENT_HEADERS, 'X-SimSend-User': user, 'X-SimSend-Company': c}
 
 
 @pytest.fixture
@@ -45,7 +58,6 @@ def data_dirs(tmp_path, monkeypatch):
     monkeypatch.setattr(Config, 'OASIS_SIMULATION_DATA_DIR', str(sims))
     monkeypatch.setattr(Config, 'REPORTS_DIR', str(reports))
     monkeypatch.setattr(Config, 'TASKS_DIR', str(tasks))
-    monkeypatch.setattr(Config, 'SIGNUPS_FILE', str(uploads / 'signups.json'))
     monkeypatch.setattr(ProjectManager, 'PROJECTS_DIR', str(projects))
     monkeypatch.setattr(SimulationManager, 'SIMULATION_DATA_DIR', str(sims))
     monkeypatch.setattr(SimulationRunner, 'RUN_STATE_DIR', str(sims))
@@ -86,3 +98,12 @@ def app(make_app):
 @pytest.fixture
 def client(app):
     return app.test_client()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_ontology_limiter():
+    """The ontology rate limit is process-wide state; start every test clean."""
+    from app.services import usage
+    usage._ontology.clear()
+    yield
+    usage._ontology.clear()

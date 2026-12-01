@@ -71,6 +71,10 @@ def require_client_header():
 
 def require_admin_for_protected():
     """Flask ``before_request`` hook enforcing the optional admin key."""
+    if Config.TRUST_PROXY_IDENTITY:
+        # resolve_identity has already decided who may call /api/.
+        return None
+
     admin_key = Config.ADMIN_API_KEY
     if not admin_key:
         # Gate disabled — the API is protected by loopback binding, restricted
