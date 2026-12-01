@@ -65,6 +65,11 @@ def create_app(config_class=Config):
     recovered = ProjectManager.recover_interrupted_builds()
     if recovered and should_log_startup:
         logger.info(f"Reset {recovered} project(s) left in graph_building by a previous run")
+    # Their counted runs were lost to the restart, not used: give them back.
+    from .services.usage import refund_interrupted_jobs
+    refunded = refund_interrupted_jobs()
+    if refunded and should_log_startup:
+        logger.info(f"Gave back the runs of {refunded} job(s) interrupted by a previous run")
 
     # Reject path-traversal attempts in resource ids (URL, query, and JSON body)
     # before any view runs.
@@ -75,8 +80,16 @@ def create_app(config_class=Config):
     from .utils.auth import require_admin_for_protected, require_client_header
     app.before_request(require_client_header)
 
+    # Who is calling (only when the proxy's identity headers are trusted).
+    from .utils.identity import resolve_identity
+    app.before_request(resolve_identity)
+
     # Optional admin gate for the full-power API (inert unless ADMIN_API_KEY set).
     app.before_request(require_admin_for_protected)
+
+    # A company can only reach its own records, by any id the request names.
+    from .utils.ownership import require_owner
+    app.before_request(require_owner)
 
     # Request logging: method, path, status and size only. Bodies are never
     # logged (they carry prompts, campaign briefs and chat content).
@@ -98,6 +111,13 @@ def create_app(config_class=Config):
     def handle_input_error(exc):
         return error_response(exc, "Invalid request")
 
+    from .services.usage import CapReached
+    from .api.errors import cap_response
+
+    @app.errorhandler(CapReached)
+    def handle_cap_reached(exc):
+        return cap_response(exc)
+
     @app.errorhandler(HTTPException)
     def handle_http_error(exc):
         if not request.path.startswith('/api/'):
@@ -109,12 +129,12 @@ def create_app(config_class=Config):
         return error_response(exc, "Request failed")
     
     # Register blueprints
-    from .api import graph_bp, simulation_bp, report_bp, signup_bp, site_bp
+    from .api import graph_bp, simulation_bp, report_bp, usage_bp, internal_bp
     app.register_blueprint(graph_bp, url_prefix='/api/graph')
     app.register_blueprint(simulation_bp, url_prefix='/api/simulation')
     app.register_blueprint(report_bp, url_prefix='/api/report')
-    app.register_blueprint(signup_bp, url_prefix='/api/signup')
-    app.register_blueprint(site_bp, url_prefix='/api')
+    app.register_blueprint(usage_bp, url_prefix='/api')
+    app.register_blueprint(internal_bp, url_prefix='/internal')
     
     # Health check
     @app.route('/health')

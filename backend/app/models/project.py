@@ -58,6 +58,25 @@ class Project:
     # Error information
     error: Optional[str] = None
 
+    # Owner (None for projects made without a trusted identity) and the
+    # stages the current run has already used.
+    company_id: Optional[str] = None
+    run_stages: List[str] = field(default_factory=list)
+    # The start that used the current run's `simulate` stage
+    # ({"simulation_id", "attempt"}), and the last attempt whose failure was
+    # forgiven. See services/usage.py.
+    simulate_owner: Optional[Dict[str, str]] = None
+    simulate_forgiven: Optional[str] = None
+    # Zep graphs this project used before (replaced by a rebuild or cleared by
+    # a reset), so deleting the company can delete them too.
+    previous_graph_ids: List[str] = field(default_factory=list)
+
+    def forget_graph(self) -> None:
+        """Clear ``graph_id``, remembering it in ``previous_graph_ids``."""
+        if self.graph_id and self.graph_id not in self.previous_graph_ids:
+            self.previous_graph_ids.append(self.graph_id)
+        self.graph_id = None
+
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary"""
         return {
@@ -75,7 +94,12 @@ class Project:
             "simulation_requirement": self.simulation_requirement,
             "chunk_size": self.chunk_size,
             "chunk_overlap": self.chunk_overlap,
-            "error": self.error
+            "error": self.error,
+            "company_id": self.company_id,
+            "run_stages": self.run_stages,
+            "simulate_owner": self.simulate_owner,
+            "simulate_forgiven": self.simulate_forgiven,
+            "previous_graph_ids": self.previous_graph_ids,
         }
 
     @classmethod
@@ -100,7 +124,12 @@ class Project:
             simulation_requirement=data.get('simulation_requirement'),
             chunk_size=data.get('chunk_size', 500),
             chunk_overlap=data.get('chunk_overlap', 50),
-            error=data.get('error')
+            error=data.get('error'),
+            company_id=data.get('company_id'),
+            run_stages=list(data.get('run_stages') or []),
+            simulate_owner=data.get('simulate_owner'),
+            simulate_forgiven=data.get('simulate_forgiven'),
+            previous_graph_ids=list(data.get('previous_graph_ids') or []),
         )
 
 
@@ -147,12 +176,13 @@ class ProjectManager:
         return os.path.join(cls._get_project_dir(project_id), 'extracted_text.txt')
 
     @classmethod
-    def create_project(cls, name: str = "Unnamed Project") -> Project:
+    def create_project(cls, name: str = "Unnamed Project", company_id: Optional[str] = None) -> Project:
         """
         Create a new project
 
         Args:
             name: Project name
+            company_id: Owning company, if any
 
         Returns:
             Newly created Project object
@@ -167,7 +197,8 @@ class ProjectManager:
             name=name,
             status=ProjectStatus.CREATED,
             created_at=now,
-            updated_at=now
+            updated_at=now,
+            company_id=company_id,
         )
 
         # Create project directory structure

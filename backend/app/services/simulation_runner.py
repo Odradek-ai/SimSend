@@ -145,6 +145,10 @@ class SimulationRunState:
 
     # Process ID (for stopping)
     process_pid: Optional[int] = None
+
+    # Id of the /start request that began this run; usage ties the run's
+    # charge to it (see services/usage.py).
+    attempt: Optional[str] = None
     
     def add_action(self, action: AgentAction):
         """Add action to the recent actions list"""
@@ -186,6 +190,7 @@ class SimulationRunState:
             "completed_at": self.completed_at,
             "error": self.error,
             "process_pid": self.process_pid,
+            "attempt": self.attempt,
         }
     
     def to_detail_dict(self) -> Dict[str, Any]:
@@ -287,6 +292,7 @@ class SimulationRunner:
                 completed_at=data.get("completed_at"),
                 error=data.get("error"),
                 process_pid=data.get("process_pid"),
+                attempt=data.get("attempt"),
             )
             
             # Load recent actions
@@ -412,6 +418,73 @@ class SimulationRunner:
         return killed
 
     @classmethod
+    def _signal_process(cls, process: subprocess.Popen, sig) -> None:
+        """Signal the process's whole group (Unix) without waiting; kill() on Windows."""
+        try:
+            if IS_WINDOWS:
+                process.kill()
+            else:
+                os.killpg(os.getpgid(process.pid), sig)
+        except ProcessLookupError:
+            pass
+        except OSError:
+            try:
+                process.kill()
+            except Exception:
+                pass
+
+    @classmethod
+    def discard_simulations(cls, simulation_ids, grace: float = 2.0) -> None:
+        """Kill these simulations' processes and forget them, before their data is deleted.
+
+        Each process is first taken out of the registries, so its monitor can no
+        longer write run state (which would recreate the directory). Then
+        SIGTERM, and SIGKILL for what is still alive after ``grace`` seconds:
+        the whole call stays well inside a caller's 10 s budget. Raises if a
+        process is still alive at the end.
+        """
+        ids = set(simulation_ids)
+        with cls._state_lock:
+            taken = {sid: cls._processes.pop(sid) for sid in ids if sid in cls._processes}
+            handles = [cls._stdout_files.pop(sid, None) for sid in ids]
+            handles += [cls._stderr_files.pop(sid, None) for sid in ids]
+            monitors = [cls._monitor_threads.pop(sid, None) for sid in ids]
+            for sid in ids:
+                cls._action_queues.pop(sid, None)
+                cls._run_states.pop(sid, None)
+
+        live = {sid: p for sid, p in taken.items() if p.poll() is None}
+        for sid, process in live.items():
+            logger.info(f"Killing simulation process for deletion: {sid}, pid={process.pid}")
+            cls._signal_process(process, signal.SIGTERM)
+        deadline = time.monotonic() + grace
+        survivors = []
+        for sid, process in live.items():
+            try:
+                process.wait(timeout=max(0.0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                cls._signal_process(process, getattr(signal, 'SIGKILL', signal.SIGTERM))
+                try:
+                    process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    survivors.append(sid)
+
+        for sid in ids:
+            cls._stop_graph_updater(sid, wait=False)
+        for handle in handles:
+            if handle:
+                try:
+                    handle.close()
+                except Exception:
+                    pass
+        for monitor in monitors:
+            if monitor is not None and monitor.is_alive() and monitor is not threading.current_thread():
+                # It can no longer write; a short join only tidies up.
+                monitor.join(timeout=0.5)
+        if survivors:
+            raise RuntimeError(f"Simulation process(es) would not exit: {', '.join(sorted(survivors))}")
+
+    @classmethod
     def _archive_previous_run_logs(cls, sim_dir: str):
         """Move the previous run's action logs aside.
 
@@ -445,7 +518,8 @@ class SimulationRunner:
         max_rounds: int = None,  # Max simulation rounds (optional, to truncate overly long simulations)
         enable_graph_memory_update: bool = False,  # Whether to update activities to Zep graph
         graph_id: str = None,  # Zep graph ID (required when graph update is enabled)
-        agent_memory: str = None  # light / medium / heavy (optional)
+        agent_memory: str = None,  # light / medium / heavy (optional)
+        attempt: Optional[str] = None,  # id of this start, kept in the run state
     ) -> SimulationRunState:
         """
         Start simulation
@@ -458,6 +532,7 @@ class SimulationRunner:
             graph_id: Zep graph ID (required when graph update is enabled)
             agent_memory: How much history each agent keeps (light/medium/heavy);
                 when omitted the script uses SWARM_CONTEXT_TOKEN_LIMIT or medium
+            attempt: Id of this start request, saved as the run state's ``attempt``
 
         Returns:
             SimulationRunState
@@ -495,9 +570,14 @@ class SimulationRunner:
         # ---- Check-and-reserve atomically so two concurrent /start requests
         # can't both pass the check and spawn duplicate subprocesses. ----
         with cls._start_lock:
+            # An in-progress state refuses whether or not a process is live yet:
+            # a start that saved STARTING spawns its process only after this lock
+            # is released. A state left in progress by a previous backend is
+            # loaded as FAILED, and a start that fails sets FAILED, so neither
+            # blocks for ever.
             existing = cls.get_run_state(simulation_id)
-            if existing and existing.runner_status in (RunnerStatus.RUNNING, RunnerStatus.STARTING) \
-                    and cls._live_process(simulation_id) is not None:
+            if existing and existing.runner_status in (
+                    RunnerStatus.STARTING, RunnerStatus.RUNNING, RunnerStatus.PAUSED):
                 raise ValueError(f"Simulation already running: {simulation_id}")
         
             running = [sid for sid in list(cls._processes) if sid != simulation_id and cls._live_process(sid)]
@@ -520,6 +600,7 @@ class SimulationRunner:
                 total_rounds=total_rounds,
                 total_simulation_hours=total_hours,
                 started_at=datetime.now().isoformat(),
+                attempt=attempt,
             )
             cls._save_run_state(state)
 

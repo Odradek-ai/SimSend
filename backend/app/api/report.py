@@ -16,7 +16,10 @@ from ..services.simulation_manager import SimulationManager
 from ..models.project import ProjectManager
 from ..models.task import TaskManager, TaskStatus
 from ..utils.logger import get_logger
+from ..utils import caps
+from ..utils.identity import current_company
 from ..utils.jobs import submit_job
+from ..utils.ownership import cached, company_of_simulation, visible_only
 from ..utils.validation import (
     parse_bool, parse_chat_history, parse_int, query_int, require_text,
 )
@@ -147,6 +150,20 @@ def generate_report():
                 }
             })
 
+        # A new generation will run: count it. If the limit is reached, release
+        # the task so a later request isn't blocked by it.
+        charge = None
+        try:
+            charge = caps.charge_stage(state.project_id, 'report')
+            caps.remember_charge(task_id, charge)
+        except BaseException:
+            caps.refund(charge)
+            task_manager.fail_task(task_id, "Failed to start report generation")
+            raise
+
+        # Stamped on the report so deleting the company finds it later.
+        company_id = current_company()
+
         # Define background task
         def run_generate():
             try:
@@ -175,8 +192,10 @@ def generate_report():
                 # Generate report (pass in pre-generated report_id)
                 report = agent.generate_report(
                     progress_callback=progress_callback,
-                    report_id=report_id
+                    report_id=report_id,
+                    company_id=company_id
                 )
+                report.company_id = company_id
 
                 # Save report
                 ReportManager.save_report(report)
@@ -191,13 +210,21 @@ def generate_report():
                         }
                     )
                 else:
+                    caps.refund(charge)
                     task_manager.fail_task(task_id, report.error or "Report generation failed")
 
             except Exception as e:
+                # Give the run back first: recording the failure may fail too.
+                caps.refund(charge)
                 task_manager.fail_task(task_id, public_task_error(e, "Report generation failed"))
 
         # Submit to the shared bounded job pool
-        submit_job(run_generate)
+        try:
+            submit_job(run_generate)
+        except BaseException:
+            caps.refund(charge)
+            task_manager.fail_task(task_id, "Failed to start report generation")
+            raise
 
         return jsonify({
             "success": True,
@@ -378,10 +405,11 @@ def list_reports():
         simulation_id = request.args.get('simulation_id')
         limit = query_int('limit', default=50, minimum=1, maximum=500)
 
-        reports = ReportManager.list_reports(
-            simulation_id=simulation_id,
-            limit=limit
-        )
+        # Filter before the limit, so other companies' newer reports can't
+        # push the caller's own off the list.
+        reports = ReportManager.list_reports(simulation_id=simulation_id, limit=1_000_000)
+        owner_of_sim = cached(company_of_simulation)
+        reports = visible_only(reports, lambda rep: owner_of_sim(rep.simulation_id))[:limit]
 
         return jsonify({
             "success": True,
@@ -537,7 +565,8 @@ def chat_with_report_agent():
             simulation_requirement=simulation_requirement
         )
 
-        result = agent.chat(message=message, chat_history=chat_history)
+        with caps.questions(1):
+            result = agent.chat(message=message, chat_history=chat_history)
 
         return jsonify({
             "success": True,

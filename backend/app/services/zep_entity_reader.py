@@ -348,6 +348,14 @@ class ZepEntityReader:
             EntityNode or None
         """
         try:
+            # Only nodes of this graph are visible: a uuid from another graph
+            # must not be fetched, nor its edges (nodes are addressable by uuid
+            # alone, across graphs).
+            all_nodes = self.get_all_nodes(graph_id)
+            node_map = {n["uuid"]: n for n in all_nodes}
+            if entity_uuid not in node_map:
+                return None
+
             # Get node with retry mechanism
             node = self._call_with_retry(
                 func=lambda: self.client.graph.node.get(uuid_=entity_uuid),
@@ -359,10 +367,6 @@ class ZepEntityReader:
             
             # Get node's edges
             edges = self.get_node_edges(entity_uuid)
-            
-            # Get all nodes for association lookup
-            all_nodes = self.get_all_nodes(graph_id)
-            node_map = {n["uuid"]: n for n in all_nodes}
             
             # Process related edges and nodes
             related_edges = []

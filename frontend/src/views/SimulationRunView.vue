@@ -3,7 +3,6 @@
     <!-- Header -->
     <header class="app-header">
       <div class="header-left">
-        <div class="brand" @click="router.push({ name: 'Home' })">MIROFISH</div>
       </div>
 
       <div class="header-center">
@@ -320,7 +319,7 @@ onMounted(() => {
 
 <style scoped>
 .main-view {
-  height: 100vh;
+  height: 100%;
   display: flex;
   flex-direction: column;
   background: #FFF;
@@ -347,13 +346,6 @@ onMounted(() => {
   transform: translateX(-50%);
 }
 
-.brand {
-  font-family: 'JetBrains Mono', monospace;
-  font-weight: 800;
-  font-size: 18px;
-  letter-spacing: 1px;
-  cursor: pointer;
-}
 
 .view-switcher {
   display: flex;

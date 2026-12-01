@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import service, { ApiError, isRetryable, requestWithRetry } from './index'
+import service, { ApiError, apiBase, isRetryable, requestWithRetry } from './index'
 
 // Route requests through a fake adapter instead of the network
 const withAdapter = (adapter) => {
@@ -96,5 +96,17 @@ describe('isRetryable', () => {
     expect(isRetryable(new ApiError('x', { config: get, status: 500 }))).toBe(false)
     expect(isRetryable(new ApiError('x', { config: get, code: 'ECONNABORTED' }))).toBe(false)
     expect(isRetryable(new ApiError('x', { config: { method: 'post' } }))).toBe(false)
+  })
+})
+
+describe('base path', () => {
+  afterEach(() => { vi.unstubAllEnvs() })
+
+  it('API calls go under the base path', () => {
+    vi.stubEnv('VITE_API_BASE_URL', '')
+    vi.stubEnv('BASE_URL', '/app/feedback/')
+    expect(apiBase()).toBe('/app/feedback')
+    vi.stubEnv('VITE_API_BASE_URL', 'http://x')
+    expect(apiBase()).toBe('http://x')
   })
 })
