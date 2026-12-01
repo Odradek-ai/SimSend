@@ -99,3 +99,12 @@ def app(make_app):
 @pytest.fixture
 def client(app):
     return app.test_client()
+
+
+@pytest.fixture(autouse=True)
+def _fresh_ontology_limiter():
+    """The ontology rate limit is process-wide state; start every test clean."""
+    from app.services import usage
+    usage._ontology.clear()
+    yield
+    usage._ontology.clear()

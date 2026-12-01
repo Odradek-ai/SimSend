@@ -86,12 +86,34 @@ def _bucket(data: dict, company: str, month: str) -> dict:
     return data.setdefault(company, {}).setdefault(month, {'runs': 0, 'questions': 0})
 
 
-def _cap(cap: str) -> CapReached:
-    sentences = {
-        'runs': 'You have used this month\'s free runs.',
-        'questions': 'You have used this month\'s free questions.',
-    }
-    return CapReached(cap, resets_on(), sentences[cap])
+_MONTHS = ('January', 'February', 'March', 'April', 'May', 'June', 'July',
+           'August', 'September', 'October', 'November', 'December')
+
+
+def _d_month(day: str) -> str:
+    """``2027-01-01`` -> ``1 January``."""
+    _, month, d = day.split('-')
+    return f'{int(d)} {_MONTHS[int(month) - 1]}'
+
+
+# The sentences clients show when a limit is reached. They live here only.
+def _cap(cap: str, needed: int = 1, left: int = 0) -> CapReached:
+    resets = resets_on()
+    when = _d_month(resets)
+    if cap == 'runs':
+        message = f"You've used this month's free simulation run. It resets on {when}."
+    elif needed > 1 and left > 0:
+        message = (f"That needs {needed} questions and you have {left} left this month. "
+                   f"They reset on {when}.")
+    else:
+        message = f"You've used this month's free questions. They reset on {when}."
+    return CapReached(cap, resets, message)
+
+
+def concurrent_cap() -> CapReached:
+    return CapReached(
+        'concurrent', None,
+        "Your company already has a simulation running. Wait for it to finish, or stop it.")
 
 
 def snapshot(company: str) -> dict:
@@ -154,7 +176,8 @@ def charge_questions(company: str, n: int) -> int:
         data = _load()
         bucket = _bucket(data, company, month_key())
         if bucket['questions'] + n > Config.FREE_QUESTIONS_PER_MONTH:
-            raise _cap('questions')
+            left = max(0, Config.FREE_QUESTIONS_PER_MONTH - bucket['questions'])
+            raise _cap('questions', n, left)
         bucket['questions'] += n
         _save(data)
     return n
@@ -177,7 +200,7 @@ def allow_ontology(company: str) -> None:
         while calls and calls[0] <= now - _ONTOLOGY_WINDOW_SECONDS:
             calls.popleft()
         if len(calls) >= Config.ONTOLOGY_PER_HOUR:
-            raise CapReached('ontology', None, 'Too many requests. Please try again later.')
+            raise CapReached('ontology', None, 'Too many new projects in the last hour. Try again later.')
         calls.append(now)
 
 

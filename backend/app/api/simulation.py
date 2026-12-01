@@ -17,6 +17,8 @@ from ..services.oasis_profile_generator import OasisProfileGenerator
 from ..services.simulation_manager import SimulationManager, SimulationStatus
 from ..services.simulation_runner import SimulationRunner
 from ..utils.logger import get_logger
+from ..utils import caps
+from ..utils.identity import current_company, user_scoped
 from ..utils.jobs import submit_job
 from ..utils.ownership import cached, company_of_project, visible_only
 from ..utils.atomic_io import atomic_write_json
@@ -532,6 +534,14 @@ def prepare_simulation():
                 }
             })
         
+        # A prepare task will run: count it. If the limit is reached, release the
+        # task so a later /prepare isn't blocked by it.
+        try:
+            charge = caps.charge_stage(state.project_id, 'prepare')
+        except BaseException:
+            task_manager.fail_task(task_id, "Failed to start preparation")
+            raise
+
         # ========== Synchronously get entity count (before starting background task) ==========
         # This allows frontend to get the expected total Agent count immediately after calling prepare
         try:
@@ -558,6 +568,7 @@ def prepare_simulation():
         except Exception:
             # Don't leave a pending task that would block every later /prepare.
             task_manager.fail_task(task_id, "Failed to start preparation")
+            caps.refund(charge)
             raise
         
         # Define background task
@@ -654,6 +665,7 @@ def prepare_simulation():
             except Exception as e:
                 error = public_task_error(e, "Failed to prepare simulation")
                 task_manager.fail_task(task_id, error)
+                caps.refund(charge)
 
                 # Update simulation status to failed
                 state = manager.get_simulation(simulation_id)
@@ -663,7 +675,12 @@ def prepare_simulation():
                     manager.save_simulation_state(state)
         
         # Submit to the shared bounded job pool
-        submit_job(run_prepare)
+        try:
+            submit_job(run_prepare)
+        except BaseException:
+            task_manager.fail_task(task_id, "Failed to start preparation")
+            caps.refund(charge)
+            raise
         
         return jsonify({
             "success": True,
@@ -1341,6 +1358,17 @@ def download_simulation_script(script_name: str):
 
 # ============== Profile Generation Endpoints (Standalone) ==============
 
+def _project_of_graph(graph_id):
+    """The caller's project that owns ``graph_id`` (None when not user-scoped)."""
+    if not user_scoped():
+        return None
+    company = current_company()
+    for project in ProjectManager.list_projects(limit=1_000_000):
+        if project.graph_id == graph_id and project.company_id == company:
+            return project.project_id
+    return None
+
+
 @simulation_bp.route('/generate-profiles', methods=['POST'])
 def generate_profiles():
     """
@@ -1374,11 +1402,16 @@ def generate_profiles():
         use_llm = parse_bool(data.get('use_llm'), 'use_llm', default=True)
         platform = parse_platform(data.get('platform'), QUERY_PLATFORMS, default='reddit')
         
+        charge = caps.charge_stage(_project_of_graph(graph_id), 'prepare')
         task_manager = TaskManager()
-        task_id = task_manager.create_task(
-            task_type="profiles_generate",
-            metadata={"graph_id": graph_id, "platform": platform}
-        )
+        try:
+            task_id = task_manager.create_task(
+                task_type="profiles_generate",
+                metadata={"graph_id": graph_id, "platform": platform}
+            )
+        except BaseException:
+            caps.refund(charge)
+            raise
         
         def run_generate_profiles():
             try:
@@ -1394,6 +1427,7 @@ def generate_profiles():
                 )
                 if filtered.filtered_count == 0:
                     task_manager.fail_task(task_id, "No matching entities found")
+                    caps.refund(charge)
                     return
         
                 task_manager.update_task(
@@ -1419,8 +1453,14 @@ def generate_profiles():
                 })
             except Exception as e:
                 task_manager.fail_task(task_id, public_task_error(e, "Failed to generate profiles"))
+                caps.refund(charge)
 
-        submit_job(run_generate_profiles)
+        try:
+            submit_job(run_generate_profiles)
+        except BaseException:
+            task_manager.fail_task(task_id, "Failed to start profile generation")
+            caps.refund(charge)
+            raise
         
         return jsonify({
             "success": True,
@@ -1502,6 +1542,7 @@ def start_simulation():
             data.get('max_rounds'), 'max_rounds',
             minimum=1, maximum=Config.MAX_SIMULATION_ROUNDS
         )
+        max_rounds = caps.clamp_rounds(max_rounds)
         # Optional: enable graph memory update
         enable_graph_memory_update = parse_bool(
             data.get('enable_graph_memory_update'), 'enable_graph_memory_update'
@@ -1586,15 +1627,22 @@ def start_simulation():
             
             logger.info(f"Graph memory update enabled: simulation_id={simulation_id}, graph_id={graph_id}")
         
-        # Start simulation
-        run_state = SimulationRunner.start_simulation(
-            simulation_id=simulation_id,
-            platform=platform,
-            max_rounds=max_rounds,
-            enable_graph_memory_update=enable_graph_memory_update,
-            graph_id=graph_id,
-            agent_memory=agent_memory
-        )
+        # Limits for signed-in users: one running simulation per company, then
+        # the run is counted just before the runner is called.
+        caps.ensure_none_running()
+        charge = caps.charge_stage(state.project_id, 'simulate')
+        try:
+            run_state = SimulationRunner.start_simulation(
+                simulation_id=simulation_id,
+                platform=platform,
+                max_rounds=max_rounds,
+                enable_graph_memory_update=enable_graph_memory_update,
+                graph_id=graph_id,
+                agent_memory=agent_memory
+            )
+        except BaseException:
+            caps.refund(charge)
+            raise
         
         # Update simulation status
         state.status = SimulationStatus.RUNNING
@@ -2171,13 +2219,14 @@ def interview_agent():
         # Optimize prompt, add prefix to prevent Agent from invoking tools
         optimized_prompt = optimize_interview_prompt(prompt)
         
-        result = SimulationRunner.interview_agent(
-            simulation_id=simulation_id,
-            agent_id=agent_id,
-            prompt=optimized_prompt,
-            platform=platform,
-            timeout=timeout
-        )
+        with caps.questions(1):
+            result = SimulationRunner.interview_agent(
+                simulation_id=simulation_id,
+                agent_id=agent_id,
+                prompt=optimized_prompt,
+                platform=platform,
+                timeout=timeout
+            )
 
         return jsonify({
             "success": result.get("success", False),
@@ -2300,12 +2349,13 @@ def interview_agents_batch():
             optimized_interview['prompt'] = optimize_interview_prompt(interview.get('prompt', ''))
             optimized_interviews.append(optimized_interview)
 
-        result = SimulationRunner.interview_agents_batch(
-            simulation_id=simulation_id,
-            interviews=optimized_interviews,
-            platform=platform,
-            timeout=timeout
-        )
+        with caps.questions(len(interviews)):
+            result = SimulationRunner.interview_agents_batch(
+                simulation_id=simulation_id,
+                interviews=optimized_interviews,
+                platform=platform,
+                timeout=timeout
+            )
 
         return jsonify({
             "success": result.get("success", False),
@@ -2386,12 +2436,19 @@ def interview_all_agents():
         # Optimize prompt, add prefix to prevent Agent from invoking tools
         optimized_prompt = optimize_interview_prompt(prompt)
 
-        result = SimulationRunner.interview_all_agents(
-            simulation_id=simulation_id,
-            prompt=optimized_prompt,
-            platform=platform,
-            timeout=timeout
-        )
+        # One question per agent (an agent on two platforms counts once). With
+        # no config there is nothing to count; the call below reports the error.
+        agent_count = 0
+        if user_scoped():
+            config = SimulationManager().get_simulation_config(simulation_id) or {}
+            agent_count = len(config.get('agent_configs', []))
+        with caps.questions(agent_count):
+            result = SimulationRunner.interview_all_agents(
+                simulation_id=simulation_id,
+                prompt=optimized_prompt,
+                platform=platform,
+                timeout=timeout
+            )
 
         return jsonify({
             "success": result.get("success", False),

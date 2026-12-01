@@ -15,6 +15,7 @@ from ..services.text_processor import TextProcessor
 from ..utils.file_parser import FileParser
 from ..utils.logger import get_logger
 from ..utils.jobs import submit_job
+from ..utils import caps
 from ..utils.identity import current_company
 from ..utils.ownership import visible_only
 from ..utils.validation import InputError, parse_bool, parse_int, query_int
@@ -177,6 +178,8 @@ def generate_ontology():
                 "success": False,
                 "error": "Please upload at least one document file"
             }), 400
+
+        caps.ontology_allowed()
 
         # Create project
         project = ProjectManager.create_project(name=project_name, company_id=current_company())
@@ -425,21 +428,30 @@ def build_graph():
                     "error": "Ontology definition not found"
                 }), 400
 
-            task_id = task_manager.create_task(
-                "graph_build",
-                metadata={"description": f"Build graph: {graph_name}", "project_id": project_id}
-            )
-            logger.info(f"Created graph build task: task_id={task_id}, project_id={project_id}")
+            charge = caps.charge_stage(project_id, 'graph')
+            try:
+                if charge is not None:
+                    # The charge updated the stored project; work from that copy.
+                    project = ProjectManager.get_project(project_id)
 
-            # A new task id supersedes any build still running for this project
-            # (force rebuild); that worker notices and stops writing.
-            project.status = ProjectStatus.GRAPH_BUILDING
-            project.graph_id = None
-            project.error = None
-            project.graph_build_task_id = task_id
-            project.chunk_size = chunk_size
-            project.chunk_overlap = chunk_overlap
-            ProjectManager.save_project(project)
+                task_id = task_manager.create_task(
+                    "graph_build",
+                    metadata={"description": f"Build graph: {graph_name}", "project_id": project_id}
+                )
+                logger.info(f"Created graph build task: task_id={task_id}, project_id={project_id}")
+
+                # A new task id supersedes any build still running for this project
+                # (force rebuild); that worker notices and stops writing.
+                project.status = ProjectStatus.GRAPH_BUILDING
+                project.graph_id = None
+                project.error = None
+                project.graph_build_task_id = task_id
+                project.chunk_size = chunk_size
+                project.chunk_overlap = chunk_overlap
+                ProjectManager.save_project(project)
+            except BaseException:
+                caps.refund(charge)
+                raise
 
         def update_if_current(mutate):
             """Apply ``mutate`` to the project only while this build is still
@@ -457,6 +469,7 @@ def build_graph():
             def abandon(reason):
                 build_logger.info(f"[{task_id}] {reason}; stopping")
                 task_manager.fail_task(task_id, reason)
+                caps.refund(charge)
                 # Best effort: don't leave an orphaned Zep graph behind.
                 if builder and graph_id:
                     try:
@@ -571,9 +584,14 @@ def build_graph():
                     message="Build failed",
                     error=error
                 )
+                caps.refund(charge)
 
         # Submit to the shared bounded job pool
-        submit_job(build_task)
+        try:
+            submit_job(build_task)
+        except BaseException:
+            caps.refund(charge)
+            raise
 
         return jsonify({
             "success": True,
