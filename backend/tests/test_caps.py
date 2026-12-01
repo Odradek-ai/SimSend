@@ -372,3 +372,61 @@ def test_interview_env_not_running_refunds(trusted, client, world, interviews, m
     for path, body in calls:
         client.post(path, json=body, headers=h)
         assert used()['questions']['used'] == 0, path
+
+
+def test_capped_restart_changes_nothing(trusted, client, world, runner, monkeypatch):
+    from app.services.simulation_manager import SimulationManager, SimulationStatus
+    from app.services.simulation_runner import SimulationRunner
+    assert start_sim(client, world).status_code == 200  # uses the free run
+    m = SimulationManager()
+    st = m.get_simulation(world['simulation_id'])
+    st.status = SimulationStatus.COMPLETED
+    m.save_simulation_state(st)
+    stop, clean = MagicMock(), MagicMock()
+    monkeypatch.setattr(SimulationRunner, 'stop_simulation', classmethod(lambda cls, *a, **k: stop()))
+    monkeypatch.setattr(SimulationRunner, 'cleanup_simulation_logs', classmethod(lambda cls, *a, **k: clean()))
+    monkeypatch.setattr('app.api.simulation._check_simulation_prepared', lambda sid: (True, {}))
+    for extra in ({'force': True}, {}):
+        r = start_sim(client, world, **extra)
+        assert r.status_code == 429 and r.get_json()['cap'] == 'runs'
+    stop.assert_not_called()
+    clean.assert_not_called()
+    assert m.get_simulation(world['simulation_id']).status == SimulationStatus.COMPLETED
+
+
+def test_force_restart_of_own_running_simulation_is_not_concurrent(trusted, client, world, runner, monkeypatch):
+    from app.services.simulation_manager import SimulationManager, SimulationStatus
+    from app.services.simulation_runner import SimulationRunner
+    runner.running.append(world['simulation_id'])
+    m = SimulationManager()
+    st = m.get_simulation(world['simulation_id'])
+    st.status = SimulationStatus.RUNNING
+    m.save_simulation_state(st)
+    monkeypatch.setattr('app.api.simulation._check_simulation_prepared', lambda sid: (True, {}))
+    monkeypatch.setattr(SimulationRunner, 'stop_simulation', classmethod(lambda cls, *a, **k: None))
+    monkeypatch.setattr(SimulationRunner, 'cleanup_simulation_logs',
+                        classmethod(lambda cls, *a, **k: {'success': True}))
+    monkeypatch.setattr(SimulationRunner, 'get_run_state',
+                        classmethod(lambda cls, sid: MagicMock(runner_status=MagicMock(value='running'))))
+    r = start_sim(client, world, force=True)
+    assert r.status_code == 200, r.get_json()
+    assert used()['runs']['used'] == 1
+
+
+def test_prepare_with_no_entities_refunds(trusted, client, world, monkeypatch):
+    from app.models.project import ProjectManager
+    from app.services.simulation_manager import SimulationManager, SimulationStatus
+    pr = ProjectManager.get_project(world['project_id'])
+    pr.simulation_requirement = 'req'
+    ProjectManager.save_project(pr)
+    monkeypatch.setattr('app.api.simulation._check_simulation_prepared', lambda sid: (False, {}))
+    reader = MagicMock()
+    reader.return_value.filter_defined_entities.side_effect = RuntimeError('zep')
+    monkeypatch.setattr('app.api.simulation.ZepEntityReader', reader)
+
+    def no_entities(self, **kw):
+        return MagicMock(status=SimulationStatus.FAILED, error='No matching entities found.')
+    monkeypatch.setattr(SimulationManager, 'prepare_simulation', no_entities)
+    body = {'simulation_id': world['simulation_id']}
+    client.post('/api/simulation/prepare', json=body, headers=as_company('co_a'))
+    assert used()['runs']['used'] == 0
