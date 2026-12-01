@@ -7,6 +7,7 @@ charged and no limit applies. ``CapReached`` is meant to propagate; the
 error layer renders it as a 429.
 """
 
+import re
 from contextlib import contextmanager
 from typing import Optional
 
@@ -44,15 +45,21 @@ class _Questions:
             usage.refund_questions(self._company, self._n)
             self._n = 0
 
-    def refund_unless_success(self, result) -> None:
-        """Give the questions back when ``result`` says the work wasn't done."""
-        if not (isinstance(result, dict) and result.get('success')):
+    def refund_if_not_run(self, result) -> None:
+        """Give the questions back when the environment answered that it had
+        nothing to run the interview on. Any other failure keeps them: the
+        model may already have been called."""
+        if _interview_not_run(result):
             self.refund()
 
 
 @contextmanager
-def questions(n: int):
-    """Count ``n`` questions before the body runs; give them back if it raises."""
+def questions(n: int, refund_on_error=lambda exc: True):
+    """Count ``n`` questions before the body runs.
+
+    If the body raises, they are given back when ``refund_on_error(exc)`` says
+    so (by default always).
+    """
     if not user_scoped() or n <= 0:
         yield _Questions()
         return
@@ -61,9 +68,35 @@ def questions(n: int):
     handle = _Questions(company, n)
     try:
         yield handle
-    except BaseException:
-        handle.refund()
+    except BaseException as exc:
+        if refund_on_error(exc):
+            handle.refund()
         raise
+
+
+# Errors with which the simulation environment answers an interview it never
+# started (see scripts/run_parallel_simulation.py).
+_NOT_RUN_ERROR_RE = re.compile(r'No simulation environment available|(twitter|reddit) platform not available')
+
+
+def _interview_not_run(result) -> bool:
+    if not isinstance(result, dict) or result.get('success'):
+        return False
+    return bool(_NOT_RUN_ERROR_RE.fullmatch(str(result.get('error') or '')))
+
+
+def _not_delivered(exc: BaseException) -> bool:
+    """True when ``exc`` was raised before the command reached the environment.
+
+    Once the command file is written the environment runs it whatever happens
+    to the request, so a timeout or any later error keeps the questions.
+    """
+    return not (isinstance(exc, TimeoutError) or getattr(exc, 'command_sent', False))
+
+
+def interview_questions(n: int):
+    """``questions`` for interviews: given back only if the command was never sent."""
+    return questions(n, refund_on_error=_not_delivered)
 
 
 def ontology_allowed() -> None:
