@@ -62,6 +62,15 @@ class Project:
     # stages the current run has already used.
     company_id: Optional[str] = None
     run_stages: List[str] = field(default_factory=list)
+    # Zep graphs this project used before (replaced by a rebuild or cleared by
+    # a reset), so deleting the company can delete them too.
+    previous_graph_ids: List[str] = field(default_factory=list)
+
+    def forget_graph(self) -> None:
+        """Clear ``graph_id``, remembering it in ``previous_graph_ids``."""
+        if self.graph_id and self.graph_id not in self.previous_graph_ids:
+            self.previous_graph_ids.append(self.graph_id)
+        self.graph_id = None
 
     def to_dict(self) -> Dict[str, Any]:
         """Convert to dictionary"""
@@ -83,6 +92,7 @@ class Project:
             "error": self.error,
             "company_id": self.company_id,
             "run_stages": self.run_stages,
+            "previous_graph_ids": self.previous_graph_ids,
         }
 
     @classmethod
@@ -110,6 +120,7 @@ class Project:
             error=data.get('error'),
             company_id=data.get('company_id'),
             run_stages=list(data.get('run_stages') or []),
+            previous_graph_ids=list(data.get('previous_graph_ids') or []),
         )
 
 
