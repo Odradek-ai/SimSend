@@ -75,6 +75,11 @@ class SimulationState:
     # Error information
     error: Optional[str] = None
 
+    # Company that created it (None without a trusted identity). Ownership is
+    # still decided by the project; this only lets a company's deletion find
+    # simulations whose project is gone.
+    company_id: Optional[str] = None
+
     def to_dict(self) -> Dict[str, Any]:
         """Full state dictionary (for internal use)"""
         return {
@@ -95,6 +100,7 @@ class SimulationState:
             "created_at": self.created_at,
             "updated_at": self.updated_at,
             "error": self.error,
+            "company_id": self.company_id,
         }
 
     def to_simple_dict(self) -> Dict[str, Any]:
@@ -201,6 +207,7 @@ class SimulationManager:
             created_at=data.get("created_at", datetime.now().isoformat()),
             updated_at=data.get("updated_at", datetime.now().isoformat()),
             error=data.get("error"),
+            company_id=data.get("company_id"),
         )
 
         with self._cache_lock:
@@ -213,6 +220,7 @@ class SimulationManager:
         graph_id: str,
         enable_twitter: bool = True,
         enable_reddit: bool = True,
+        company_id: Optional[str] = None,
     ) -> SimulationState:
         """
         Create a new simulation
@@ -236,6 +244,7 @@ class SimulationManager:
             enable_twitter=enable_twitter,
             enable_reddit=enable_reddit,
             status=SimulationStatus.CREATED,
+            company_id=company_id,
         )
 
         self.save_simulation_state(state)

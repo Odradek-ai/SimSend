@@ -412,6 +412,73 @@ class SimulationRunner:
         return killed
 
     @classmethod
+    def _signal_process(cls, process: subprocess.Popen, sig) -> None:
+        """Signal the process's whole group (Unix) without waiting; kill() on Windows."""
+        try:
+            if IS_WINDOWS:
+                process.kill()
+            else:
+                os.killpg(os.getpgid(process.pid), sig)
+        except ProcessLookupError:
+            pass
+        except OSError:
+            try:
+                process.kill()
+            except Exception:
+                pass
+
+    @classmethod
+    def discard_simulations(cls, simulation_ids, grace: float = 2.0) -> None:
+        """Kill these simulations' processes and forget them, before their data is deleted.
+
+        Each process is first taken out of the registries, so its monitor can no
+        longer write run state (which would recreate the directory). Then
+        SIGTERM, and SIGKILL for what is still alive after ``grace`` seconds:
+        the whole call stays well inside a caller's 10 s budget. Raises if a
+        process is still alive at the end.
+        """
+        ids = set(simulation_ids)
+        with cls._state_lock:
+            taken = {sid: cls._processes.pop(sid) for sid in ids if sid in cls._processes}
+            handles = [cls._stdout_files.pop(sid, None) for sid in ids]
+            handles += [cls._stderr_files.pop(sid, None) for sid in ids]
+            monitors = [cls._monitor_threads.pop(sid, None) for sid in ids]
+            for sid in ids:
+                cls._action_queues.pop(sid, None)
+                cls._run_states.pop(sid, None)
+
+        live = {sid: p for sid, p in taken.items() if p.poll() is None}
+        for sid, process in live.items():
+            logger.info(f"Killing simulation process for deletion: {sid}, pid={process.pid}")
+            cls._signal_process(process, signal.SIGTERM)
+        deadline = time.monotonic() + grace
+        survivors = []
+        for sid, process in live.items():
+            try:
+                process.wait(timeout=max(0.0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                cls._signal_process(process, getattr(signal, 'SIGKILL', signal.SIGTERM))
+                try:
+                    process.wait(timeout=1)
+                except subprocess.TimeoutExpired:
+                    survivors.append(sid)
+
+        for sid in ids:
+            cls._stop_graph_updater(sid, wait=False)
+        for handle in handles:
+            if handle:
+                try:
+                    handle.close()
+                except Exception:
+                    pass
+        for monitor in monitors:
+            if monitor is not None and monitor.is_alive() and monitor is not threading.current_thread():
+                # It can no longer write; a short join only tidies up.
+                monitor.join(timeout=0.5)
+        if survivors:
+            raise RuntimeError(f"Simulation process(es) would not exit: {', '.join(sorted(survivors))}")
+
+    @classmethod
     def _archive_previous_run_logs(cls, sim_dir: str):
         """Move the previous run's action logs aside.
 

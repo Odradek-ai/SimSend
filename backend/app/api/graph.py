@@ -105,7 +105,7 @@ def reset_project(project_id: str):
         # Reset to ontology-generated state. Clearing graph_build_task_id also
         # tells an in-flight build worker that it has been superseded.
         project.status = ProjectStatus.ONTOLOGY_GENERATED if project.ontology else ProjectStatus.CREATED
-        project.graph_id = None
+        project.forget_graph()
         project.graph_build_task_id = None
         project.error = None
 
@@ -444,7 +444,7 @@ def build_graph():
                 # A new task id supersedes any build still running for this project
                 # (force rebuild); that worker notices and stops writing.
                 project.status = ProjectStatus.GRAPH_BUILDING
-                project.graph_id = None
+                project.forget_graph()
                 project.error = None
                 project.graph_build_task_id = task_id
                 project.chunk_size = chunk_size

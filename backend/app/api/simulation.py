@@ -270,6 +270,7 @@ def create_simulation():
             graph_id=graph_id,
             enable_twitter=enable_twitter,
             enable_reddit=enable_reddit,
+            company_id=current_company(),
         )
         
         return jsonify({

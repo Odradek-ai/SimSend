@@ -17,6 +17,7 @@ from ..models.project import ProjectManager
 from ..models.task import TaskManager, TaskStatus
 from ..utils.logger import get_logger
 from ..utils import caps
+from ..utils.identity import current_company
 from ..utils.jobs import submit_job
 from ..utils.ownership import cached, company_of_simulation, visible_only
 from ..utils.validation import (
@@ -160,6 +161,9 @@ def generate_report():
             caps.refund(charge)
             raise
 
+        # Stamped on the report so deleting the company finds it later.
+        company_id = current_company()
+
         # Define background task
         def run_generate():
             try:
@@ -188,8 +192,10 @@ def generate_report():
                 # Generate report (pass in pre-generated report_id)
                 report = agent.generate_report(
                     progress_callback=progress_callback,
-                    report_id=report_id
+                    report_id=report_id,
+                    company_id=company_id
                 )
+                report.company_id = company_id
 
                 # Save report
                 ReportManager.save_report(report)

@@ -482,7 +482,10 @@ class Report:
     created_at: str = ""
     completed_at: str = ""
     error: Optional[str] = None
-    
+    # Company that generated it (None without a trusted identity); lets a
+    # company's deletion find reports whose simulation is gone.
+    company_id: Optional[str] = None
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "report_id": self.report_id,
@@ -494,7 +497,8 @@ class Report:
             "markdown_content": self.markdown_content,
             "created_at": self.created_at,
             "completed_at": self.completed_at,
-            "error": self.error
+            "error": self.error,
+            "company_id": self.company_id,
         }
 
 
@@ -1838,7 +1842,8 @@ class ReportAgent:
     def generate_report(
         self, 
         progress_callback: Optional[Callable[[str, int, str], None]] = None,
-        report_id: Optional[str] = None
+        report_id: Optional[str] = None,
+        company_id: Optional[str] = None
     ) -> Report:
         """
         Generate complete report (real-time output by section)
@@ -1874,7 +1879,8 @@ class ReportAgent:
             graph_id=self.graph_id,
             simulation_requirement=self.simulation_requirement,
             status=ReportStatus.PENDING,
-            created_at=datetime.now().isoformat()
+            created_at=datetime.now().isoformat(),
+            company_id=company_id
         )
         
         # List of completed section titles (for progress tracking)
@@ -2784,6 +2790,21 @@ class ReportManager:
         logger.info(f"Report saved: {report.report_id}")
     
     @classmethod
+    def set_company(cls, report_id: str, company_id: str) -> bool:
+        """Stamp ``company_id`` into a report's metadata only. False if missing."""
+        from ..utils.atomic_io import atomic_write_json
+        path = cls._get_report_path(report_id)
+        if not os.path.exists(path):
+            path = os.path.join(cls.REPORTS_DIR, f"{report_id}.json")
+            if not os.path.exists(path):
+                return False
+        with open(path, 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        data['company_id'] = company_id
+        atomic_write_json(path, data)
+        return True
+
+    @classmethod
     def get_report(cls, report_id: str) -> Optional[Report]:
         """Get report"""
         path = cls._get_report_path(report_id)
@@ -2833,7 +2854,8 @@ class ReportManager:
             markdown_content=markdown_content,
             created_at=data.get('created_at', ''),
             completed_at=data.get('completed_at', ''),
-            error=data.get('error')
+            error=data.get('error'),
+            company_id=data.get('company_id'),
         )
     
     @classmethod
