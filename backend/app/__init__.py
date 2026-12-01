@@ -82,6 +82,10 @@ def create_app(config_class=Config):
     # Optional admin gate for the full-power API (inert unless ADMIN_API_KEY set).
     app.before_request(require_admin_for_protected)
 
+    # A company can only reach its own records, by any id the request names.
+    from .utils.ownership import require_owner
+    app.before_request(require_owner)
+
     # Request logging: method, path, status and size only. Bodies are never
     # logged (they carry prompts, campaign briefs and chat content).
     request_logger = get_logger('mirofish.request')

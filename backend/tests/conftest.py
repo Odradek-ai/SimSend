@@ -21,6 +21,19 @@ os.environ.setdefault('LLM_API_KEY', 'test-key')
 os.environ.setdefault('ZEP_API_KEY', 'test-key')
 
 CLIENT_HEADERS = {'X-SimSend-Client': '1'}
+KEY = 'k' * 32
+
+
+@pytest.fixture
+def trusted(monkeypatch):
+    """Trust the proxy's identity headers and set an admin key."""
+    from app.config import Config
+    monkeypatch.setattr(Config, 'TRUST_PROXY_IDENTITY', True)
+    monkeypatch.setattr(Config, 'ADMIN_API_KEY', KEY)
+
+
+def as_company(c='co_a', user='u_1'):
+    return {**CLIENT_HEADERS, 'X-SimSend-User': user, 'X-SimSend-Company': c}
 
 
 @pytest.fixture
