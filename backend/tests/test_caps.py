@@ -542,11 +542,13 @@ def _make_running(world, monkeypatch):
 def test_retry_after_failed_simulation_is_free(trusted, client, world, runner, monkeypatch, stages):
     from app.models.project import ProjectManager
     from app.services.simulation_runner import RunnerStatus
-    usage.charge_stage('co_a', world['project_id'], stages[0])
-    ProjectManager.update_project(world['project_id'], lambda p: setattr(p, 'run_stages', list(stages)))
+    for stage in stages[:-1]:
+        usage.charge_stage('co_a', world['project_id'], stage)
+    assert start_sim(client, world).status_code == 200  # records the attempt that used `simulate`
+    assert ProjectManager.get_project(world['project_id']).run_stages == stages
     assert used()['runs']['used'] == 1
     _make_running(world, monkeypatch)
-    _set_run_status(monkeypatch, RunnerStatus.FAILED)
+    _fail_with(monkeypatch, {world['simulation_id']: (RunnerStatus.FAILED, _last_attempt(runner))})
     r = start_sim(client, world)
     assert r.status_code == 200, r.get_json()
     assert used()['runs']['used'] == 1
@@ -565,12 +567,30 @@ def test_retry_after_finished_simulation_is_a_new_run(trusted, client, world, ru
     assert ProjectManager.get_project(world['project_id']).run_stages == ['simulate']
 
 
-def test_running_status_without_a_process_counts_as_failed(trusted, client, world, runner, monkeypatch):
+def test_in_progress_status_without_a_process_is_not_forgiven(trusted, client, world, runner, monkeypatch):
+    """Only a real FAILED counts: a start whose process isn't registered yet looks like this."""
     from app.services.simulation_runner import RunnerStatus
-    usage.charge_stage('co_a', world['project_id'], 'simulate')
+    assert start_sim(client, world).status_code == 200
     _make_running(world, monkeypatch)
-    _set_run_status(monkeypatch, RunnerStatus.RUNNING)  # no process in this backend
-    r = start_sim(client, world, force=True)
+    for status in (RunnerStatus.STARTING, RunnerStatus.RUNNING, RunnerStatus.PAUSED):
+        _fail_with(monkeypatch, {world['simulation_id']: (status, _last_attempt(runner))})
+        r = start_sim(client, world, force=True)
+        assert r.status_code == 429 and r.get_json()['cap'] == 'runs', status
+    assert used()['runs']['used'] == 1
+
+
+def test_interrupted_run_keeps_its_attempt_and_is_forgiven(trusted, client, world, runner, monkeypatch):
+    """After a restart the runner reports an in-progress run as FAILED, with its attempt."""
+    import json
+    from app.services.simulation_runner import SimulationRunner
+    sid = world['simulation_id']
+    assert start_sim(client, world).status_code == 200
+    _make_running(world, monkeypatch)
+    run_dir = SimulationRunner.RUN_STATE_DIR + '/' + sid
+    with open(run_dir + '/run_state.json', 'w') as f:
+        json.dump({'runner_status': 'running', 'attempt': _last_attempt(runner)}, f)
+    monkeypatch.setattr(SimulationRunner, '_run_states', {})
+    r = start_sim(client, world)
     assert r.status_code == 200, r.get_json()
     assert used()['runs']['used'] == 1
 
@@ -745,3 +765,100 @@ def test_restart_with_unreadable_usage_file_still_starts(data_dirs, make_app):
     (data_dirs['uploads'] / 'usage.json').write_text('[]')
     make_app()
     assert 'refunded' not in TaskManager().get_task('job1').metadata['charge']
+
+
+# ---- A failed simulation is forgiven once, only for the run it used ----
+
+def _fail_with(monkeypatch, statuses):
+    """``get_run_state`` answers ``{sid: (status, attempt)}``."""
+    from app.services.simulation_runner import SimulationRunner
+    monkeypatch.setattr(SimulationRunner, 'get_run_state', classmethod(
+        lambda cls, sid: (MagicMock(runner_status=statuses[sid][0], attempt=statuses[sid][1])
+                          if sid in statuses else None)))
+
+
+def _last_attempt(runner):
+    """The attempt id the last /start handed to the runner."""
+    return runner.call_args.kwargs.get('attempt')
+
+
+def test_failed_simulation_is_forgiven_once(trusted, client, world, runner, monkeypatch):
+    from app.services.simulation_runner import RunnerStatus
+    sid = world['simulation_id']
+    assert start_sim(client, world).status_code == 200  # uses the free run
+    _make_running(world, monkeypatch)
+    _fail_with(monkeypatch, {sid: (RunnerStatus.FAILED, _last_attempt(runner))})
+    r = start_sim(client, world)
+    assert r.status_code == 200, r.get_json()
+    assert used()['runs']['used'] == 1
+    # The forgiven retry fails too: it was free, so it isn't forgiven again.
+    _fail_with(monkeypatch, {sid: (RunnerStatus.FAILED, _last_attempt(runner))})
+    r = start_sim(client, world)
+    assert r.status_code == 429 and r.get_json()['cap'] == 'runs'
+    assert used()['runs']['used'] == 1
+
+
+def test_failed_simulation_of_other_attempt_not_forgiven(trusted, client, world, runner, monkeypatch):
+    from app.services.simulation_runner import RunnerStatus
+    assert start_sim(client, world).status_code == 200  # uses the free run
+    _make_running(world, monkeypatch)
+    _fail_with(monkeypatch, {world['simulation_id']: (RunnerStatus.FAILED, 'an-older-attempt')})
+    r = start_sim(client, world)
+    assert r.status_code == 429 and r.get_json()['cap'] == 'runs'
+    assert used()['runs']['used'] == 1
+
+
+def test_refused_start_does_not_spend_forgiveness(trusted, client, world, runner, monkeypatch):
+    from app.models.project import ProjectManager
+    from app.services.simulation_manager import SimulationManager
+    from app.services.simulation_runner import RunnerStatus
+    pid, s1 = world['project_id'], world['simulation_id']
+    s2 = SimulationManager().create_simulation(project_id=pid, graph_id='g_a', company_id='co_a').simulation_id
+    make_ready_sim({**world, 'simulation_id': s2})
+    # The free run: graph, prepare, then simulate (S1, which then failed on our side).
+    usage.charge_stage('co_a', pid, 'graph')
+    usage.charge_stage('co_a', pid, 'prepare')
+    assert start_sim(client, world).status_code == 200
+    assert ProjectManager.get_project(pid).run_stages == ['graph', 'prepare', 'simulate']
+    _make_running(world, monkeypatch)
+    statuses = {s1: (RunnerStatus.FAILED, _last_attempt(runner)), s2: (RunnerStatus.COMPLETED, 'x')}
+    _fail_with(monkeypatch, statuses)
+    for _ in range(3):
+        # S2 is running: the retry of S1 is refused as concurrent and must not spend anything.
+        statuses[s2] = (RunnerStatus.RUNNING, 'x')
+        runner.running[:] = [s2]
+        r1 = start_sim(client, world)
+        assert r1.status_code == 429 and r1.get_json()['cap'] == 'concurrent'
+        # S2 finished; starting it again is a new run, and none is left.
+        statuses[s2] = (RunnerStatus.COMPLETED, 'x')
+        runner.running[:] = []
+        r2 = client.post('/api/simulation/start', json={'simulation_id': s2, 'force': True},
+                         headers=as_company('co_a'))
+        assert r2.status_code == 429 and r2.get_json()['cap'] == 'runs'
+        assert used()['runs']['used'] == 1
+        assert ProjectManager.get_project(pid).run_stages == ['graph', 'prepare', 'simulate']
+    # The forgiveness S1 earned is still there.
+    assert start_sim(client, world).status_code == 200
+    assert used()['runs']['used'] == 1
+
+
+@pytest.mark.parametrize('free_runs', [1, 2])
+def test_double_click_start_charges_once(trusted, client, world, runner, monkeypatch, free_runs):
+    """The second /start arrives while the first saved STARTING but has no process yet."""
+    from app.models.project import ProjectManager
+    from app.services.simulation_runner import RunnerStatus, SimulationRunner, SimulationRunState
+    monkeypatch.setattr(Config, 'FREE_RUNS_PER_MONTH', free_runs)
+    sid, pid = world['simulation_id'], world['project_id']
+    assert start_sim(client, world).status_code == 200  # R1
+    _make_running(world, monkeypatch)
+    owner = getattr(ProjectManager.get_project(pid), 'simulate_owner', None)
+    monkeypatch.setitem(SimulationRunner._run_states, sid, SimulationRunState(
+        simulation_id=sid, runner_status=RunnerStatus.STARTING, attempt=_last_attempt(runner)))
+    # R2: by the time it reaches the runner, R1's process is registered.
+    runner.side_effect = ValueError(f'Simulation already running: {sid}')
+    r = start_sim(client, world)
+    assert r.status_code in (409, 429), r.get_json()
+    assert used()['runs']['used'] == 1
+    project = ProjectManager.get_project(pid)
+    assert project.run_stages == ['simulate']
+    assert getattr(project, 'simulate_owner', None) == owner
