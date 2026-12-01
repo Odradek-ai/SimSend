@@ -106,6 +106,13 @@ def create_app(config_class=Config):
     def handle_input_error(exc):
         return error_response(exc, "Invalid request")
 
+    from .services.usage import CapReached
+    from .api.errors import cap_response
+
+    @app.errorhandler(CapReached)
+    def handle_cap_reached(exc):
+        return cap_response(exc)
+
     @app.errorhandler(HTTPException)
     def handle_http_error(exc):
         if not request.path.startswith('/api/'):

@@ -16,6 +16,7 @@ from ..services.simulation_manager import SimulationManager
 from ..models.project import ProjectManager
 from ..models.task import TaskManager, TaskStatus
 from ..utils.logger import get_logger
+from ..utils import caps
 from ..utils.jobs import submit_job
 from ..utils.ownership import cached, company_of_simulation, visible_only
 from ..utils.validation import (
@@ -148,6 +149,14 @@ def generate_report():
                 }
             })
 
+        # A new generation will run: count it. If the limit is reached, release
+        # the task so a later request isn't blocked by it.
+        try:
+            charge = caps.charge_stage(state.project_id, 'report')
+        except BaseException:
+            task_manager.fail_task(task_id, "Failed to start report generation")
+            raise
+
         # Define background task
         def run_generate():
             try:
@@ -193,12 +202,19 @@ def generate_report():
                     )
                 else:
                     task_manager.fail_task(task_id, report.error or "Report generation failed")
+                    caps.refund(charge)
 
             except Exception as e:
                 task_manager.fail_task(task_id, public_task_error(e, "Report generation failed"))
+                caps.refund(charge)
 
         # Submit to the shared bounded job pool
-        submit_job(run_generate)
+        try:
+            submit_job(run_generate)
+        except BaseException:
+            task_manager.fail_task(task_id, "Failed to start report generation")
+            caps.refund(charge)
+            raise
 
         return jsonify({
             "success": True,
@@ -539,7 +555,8 @@ def chat_with_report_agent():
             simulation_requirement=simulation_requirement
         )
 
-        result = agent.chat(message=message, chat_history=chat_history)
+        with caps.questions(1):
+            result = agent.chat(message=message, chat_history=chat_history)
 
         return jsonify({
             "success": True,

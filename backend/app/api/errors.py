@@ -12,6 +12,7 @@ import uuid
 
 from flask import jsonify
 
+from ..services.usage import CapReached
 from ..utils.logger import get_logger
 from ..utils.validation import InputError
 
@@ -25,6 +26,17 @@ def _new_error_id() -> str:
     return uuid.uuid4().hex[:8]
 
 
+def cap_response(exc: CapReached):
+    """429 for a reached limit; the sentence comes from the usage service."""
+    return jsonify({
+        "success": False,
+        "error": exc.message,
+        "error_code": "cap_reached",
+        "cap": exc.cap,
+        "resets": exc.resets,
+    }), 429
+
+
 def error_response(exc: BaseException, context: str):
     """Build the JSON error response for ``exc``.
 
@@ -32,6 +44,8 @@ def error_response(exc: BaseException, context: str):
     """
     if isinstance(exc, InputError):
         return jsonify({"success": False, "error": str(exc)}), 400
+    if isinstance(exc, CapReached):
+        return cap_response(exc)
 
     error_id = _new_error_id()
     logger.error(f"{context} [error_id={error_id}]", exc_info=exc)

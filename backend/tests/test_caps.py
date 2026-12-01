@@ -1,0 +1,355 @@
+"""Endpoints that spend count against the monthly allowance, and give back on server failure."""
+
+import io
+from unittest.mock import MagicMock
+
+import pytest
+
+from app.config import Config
+from app.services import usage
+from tests.conftest import CLIENT_HEADERS, KEY, as_company
+from tests.test_isolation import world  # noqa: F401  (fixture)
+
+
+def sync_jobs(monkeypatch):
+    def run(fn, *args, **kwargs):
+        fn(*args, **kwargs)
+    for mod in ('graph', 'simulation', 'report'):
+        monkeypatch.setattr(f'app.api.{mod}.submit_job', run)
+
+
+@pytest.fixture(autouse=True)
+def _sync(monkeypatch):
+    sync_jobs(monkeypatch)
+
+
+def used(company='co_a'):
+    return usage.snapshot(company)
+
+
+def ready_project(name='B', company='co_a'):
+    from app.models.project import ProjectManager, ProjectStatus
+    p = ProjectManager.create_project(name, company_id=company)
+    p.status = ProjectStatus.ONTOLOGY_GENERATED
+    p.ontology = {'entity_types': [], 'edge_types': []}
+    ProjectManager.save_project(p)
+    ProjectManager.save_extracted_text(p.project_id, 'some text ' * 20)
+    return p.project_id
+
+
+@pytest.fixture
+def builder(monkeypatch):
+    b = MagicMock()
+    b.create_graph.return_value = 'g_new'
+    b.get_graph_data.return_value = {'node_count': 1, 'edge_count': 1}
+    b.wait_for_episodes.return_value = True
+    monkeypatch.setattr('app.api.graph.GraphBuilderService', lambda **kw: b)
+    monkeypatch.setattr(Config, 'ZEP_API_KEY', 'z')
+    return b
+
+
+def build(client, pid, company='co_a'):
+    return client.post('/api/graph/build', json={'project_id': pid}, headers=as_company(company))
+
+
+def test_build_charges_and_second_project_is_capped(trusted, client, world, builder):
+    p1, p2 = ready_project('one'), ready_project('two')
+    r = build(client, p1)
+    assert r.status_code in (200, 202)
+    assert used()['runs']['used'] == 1
+    r = build(client, p2)
+    assert r.status_code == 429
+    body = r.get_json()
+    assert body['success'] is False
+    assert body['error_code'] == 'cap_reached'
+    assert body['cap'] == 'runs'
+    assert body['error'].startswith("You've used this month's free simulation run")
+    assert body['resets'] == usage.resets_on()
+    assert used()['runs']['used'] == 1
+
+
+def test_cap_sentence_has_day_and_month(trusted, client, world, builder, monkeypatch):
+    from datetime import datetime, timezone
+    monkeypatch.setattr(usage, '_now', lambda: datetime(2026, 12, 5, tzinfo=timezone.utc))
+    build(client, ready_project('one'))
+    body = build(client, ready_project('two')).get_json()
+    assert body['error'] == "You've used this month's free simulation run. It resets on 1 January."
+    assert body['resets'] == '2027-01-01'
+
+
+def test_failed_build_refunds(trusted, client, world, builder):
+    builder.create_graph.side_effect = RuntimeError('zep down')
+    pid = ready_project()
+    build(client, pid)
+    assert used()['runs']['used'] == 0
+    # The free run is still there.
+    builder.create_graph.side_effect = None
+    build(client, pid)
+    assert used()['runs']['used'] == 1
+
+
+def make_ready_sim(world):
+    from app.services.simulation_manager import SimulationManager, SimulationStatus
+    m = SimulationManager()
+    st = m.get_simulation(world['simulation_id'])
+    st.status = SimulationStatus.READY
+    m.save_simulation_state(st)
+
+
+@pytest.fixture
+def runner(monkeypatch, world):
+    from app.services.simulation_runner import SimulationRunner
+    make_ready_sim(world)
+    start = MagicMock()
+    start.return_value.to_dict.return_value = {'simulation_id': world['simulation_id']}
+    monkeypatch.setattr(SimulationRunner, 'start_simulation', classmethod(lambda cls, **kw: start(**kw)))
+    running = []
+    monkeypatch.setattr(SimulationRunner, 'get_running_simulations', classmethod(lambda cls: list(running)))
+    start.running = running
+    return start
+
+
+def start_sim(client, world, **extra):
+    return client.post('/api/simulation/start',
+                       json={'simulation_id': world['simulation_id'], **extra},
+                       headers=as_company('co_a'))
+
+
+def test_start_clamps_rounds(trusted, client, world, runner):
+    r = start_sim(client, world, max_rounds=500)
+    assert r.status_code == 200, r.get_json()
+    assert runner.call_args.kwargs['max_rounds'] == 10
+    assert r.get_json()['data']['max_rounds_applied'] == 10
+    assert used()['runs']['used'] == 1
+
+
+def test_start_without_rounds_gets_the_free_limit(trusted, client, world, runner):
+    start_sim(client, world)
+    assert runner.call_args.kwargs['max_rounds'] == 10
+
+
+def test_start_runner_failure_refunds(trusted, client, world, runner):
+    runner.side_effect = RuntimeError('boom')
+    assert start_sim(client, world).status_code == 500
+    assert used()['runs']['used'] == 0
+
+
+def other_sim(company):
+    from app.models.project import ProjectManager
+    from app.services.simulation_manager import SimulationManager
+    p = ProjectManager.create_project('X', company_id=company)
+    return SimulationManager().create_simulation(project_id=p.project_id, graph_id='g_x').simulation_id
+
+
+def test_one_running_simulation_per_company(trusted, client, world, runner):
+    runner.running.append(other_sim('co_a'))
+    r = start_sim(client, world)
+    assert r.status_code == 429
+    body = r.get_json()
+    assert body['cap'] == 'concurrent' and body['resets'] is None
+    assert body['error'] == "Your company already has a simulation running. Wait for it to finish, or stop it."
+    assert used()['runs']['used'] == 0
+    runner.assert_not_called()
+
+
+def test_other_companys_running_simulation_does_not_block(trusted, client, world, runner):
+    runner.running.append(other_sim('co_b'))
+    assert start_sim(client, world).status_code == 200
+
+
+@pytest.fixture
+def agent(monkeypatch):
+    a = MagicMock()
+    a.chat.return_value = {'response': 'hi'}
+    monkeypatch.setattr('app.api.report.ReportAgent', lambda **kw: a)
+    return a
+
+
+def chat(client, world, headers=None):
+    return client.post('/api/report/chat',
+                       json={'simulation_id': world['simulation_id'], 'message': 'hello'},
+                       headers=headers or as_company('co_a'))
+
+
+def test_chat_counts_a_question(trusted, client, world, agent):
+    for _ in range(10):
+        assert chat(client, world).status_code == 200
+    r = chat(client, world)
+    assert r.status_code == 429
+    body = r.get_json()
+    assert body['cap'] == 'questions'
+    assert body['error'].startswith("You've used this month's free questions. They reset on ")
+    assert used()['questions']['used'] == 10
+
+
+def test_failed_chat_refunds(trusted, client, world, agent):
+    agent.chat.side_effect = RuntimeError('model down')
+    assert chat(client, world).status_code == 500
+    assert used()['questions']['used'] == 0
+
+
+@pytest.fixture
+def interviews(monkeypatch):
+    from app.services.simulation_runner import SimulationRunner
+    monkeypatch.setattr(SimulationRunner, 'check_env_alive', classmethod(lambda cls, sid: True))
+    mocks = {}
+    for name in ('interview_agent', 'interview_agents_batch', 'interview_all_agents'):
+        m = MagicMock(return_value={'success': True})
+        mocks[name] = m
+        monkeypatch.setattr(SimulationRunner, name, classmethod(lambda cls, _m=m, **kw: _m(**kw)))
+    return mocks
+
+
+def set_used_questions(n):
+    usage.charge_questions('co_a', n)
+
+
+def test_batch_interview_counts_each_agent(trusted, client, world, interviews):
+    set_used_questions(9)
+    r = client.post('/api/simulation/interview/batch', headers=as_company('co_a'), json={
+        'simulation_id': world['simulation_id'],
+        'interviews': [{'agent_id': 0, 'prompt': 'a'}, {'agent_id': 1, 'prompt': 'b'}]})
+    assert r.status_code == 429
+    assert r.get_json()['error'].startswith("That needs 2 questions and you have 1 left this month. They reset on ")
+    assert used()['questions']['used'] == 9
+    interviews['interview_agents_batch'].assert_not_called()
+
+
+def test_batch_with_none_left_uses_plain_sentence(trusted, client, world, interviews):
+    set_used_questions(10)
+    r = client.post('/api/simulation/interview/batch', headers=as_company('co_a'), json={
+        'simulation_id': world['simulation_id'],
+        'interviews': [{'agent_id': 0, 'prompt': 'a'}, {'agent_id': 1, 'prompt': 'b'}]})
+    assert r.get_json()['error'].startswith("You've used this month's free questions.")
+
+
+def test_single_interview_counts_and_refunds(trusted, client, world, interviews):
+    body = {'simulation_id': world['simulation_id'], 'agent_id': 0, 'prompt': 'hi'}
+    assert client.post('/api/simulation/interview', json=body, headers=as_company('co_a')).status_code == 200
+    assert used()['questions']['used'] == 1
+    interviews['interview_agent'].side_effect = RuntimeError('x')
+    assert client.post('/api/simulation/interview', json=body, headers=as_company('co_a')).status_code == 500
+    assert used()['questions']['used'] == 1
+
+
+def test_interview_all_counts_agents_and_skips_missing_config(trusted, client, world, interviews, monkeypatch):
+    from app.services.simulation_manager import SimulationManager
+    body = {'simulation_id': world['simulation_id'], 'prompt': 'hi'}
+    h = as_company('co_a')
+    monkeypatch.setattr(SimulationManager, 'get_simulation_config', lambda self, sid: None)
+    client.post('/api/simulation/interview/all', json=body, headers=h)
+    assert used()['questions']['used'] == 0
+    monkeypatch.setattr(SimulationManager, 'get_simulation_config',
+                        lambda self, sid: {'agent_configs': [{}] * 4})
+    assert client.post('/api/simulation/interview/all', json=body, headers=h).status_code == 200
+    assert used()['questions']['used'] == 4
+    monkeypatch.setattr(SimulationManager, 'get_simulation_config',
+                        lambda self, sid: {'agent_configs': [{}] * 7})
+    r = client.post('/api/simulation/interview/all', json=body, headers=h)
+    assert r.status_code == 429
+    assert 'That needs 7 questions and you have 6 left' in r.get_json()['error']
+
+
+def test_report_already_exists_is_free(trusted, client, world):
+    r = client.post('/api/report/generate', json={'simulation_id': world['simulation_id']},
+                    headers=as_company('co_a'))
+    assert r.status_code == 200
+    assert r.get_json()['data']['already_generated'] is True
+    assert used()['runs']['used'] == 0
+
+
+def test_report_generation_charges_and_failure_refunds(trusted, client, world, monkeypatch):
+    from app.services.report_agent import ReportManager
+    from app.models.project import ProjectManager
+    pr = ProjectManager.get_project(world['project_id'])
+    pr.simulation_requirement = 'req'
+    ProjectManager.save_project(pr)
+    agent = MagicMock()
+    agent.generate_report.side_effect = RuntimeError('model down')
+    monkeypatch.setattr('app.api.report.ReportAgent', lambda **kw: agent)
+    body = {'simulation_id': world['simulation_id'], 'force_regenerate': True}
+    r = client.post('/api/report/generate', json=body, headers=as_company('co_a'))
+    assert r.status_code == 200
+    assert used()['runs']['used'] == 0
+    # Success keeps the charge.
+    from app.services.report_agent import Report, ReportStatus
+    agent.generate_report.side_effect = None
+    agent.generate_report.return_value = Report(
+        report_id='report_new', simulation_id=world['simulation_id'], graph_id='g_a',
+        simulation_requirement='req', status=ReportStatus.COMPLETED)
+    client.post('/api/report/generate', json=body, headers=as_company('co_a'))
+    assert used()['runs']['used'] == 1
+
+
+def test_prepare_already_prepared_is_free_and_failure_refunds(trusted, client, world, monkeypatch):
+    from app.models.project import ProjectManager
+    from app.services.simulation_manager import SimulationManager
+    pr = ProjectManager.get_project(world['project_id'])
+    pr.simulation_requirement = 'req'
+    ProjectManager.save_project(pr)
+    monkeypatch.setattr('app.api.simulation._check_simulation_prepared', lambda sid: (True, {}))
+    body = {'simulation_id': world['simulation_id']}
+    assert client.post('/api/simulation/prepare', json=body, headers=as_company('co_a')).status_code == 200
+    assert used()['runs']['used'] == 0
+
+    monkeypatch.setattr('app.api.simulation._check_simulation_prepared', lambda sid: (False, {}))
+    reader = MagicMock()
+    reader.return_value.filter_defined_entities.side_effect = RuntimeError('zep')
+    monkeypatch.setattr('app.api.simulation.ZepEntityReader', reader)
+    def boom(self, **kw):
+        raise RuntimeError('model')
+    monkeypatch.setattr(SimulationManager, 'prepare_simulation', boom)
+    client.post('/api/simulation/prepare', json=body, headers=as_company('co_a'))
+    assert used()['runs']['used'] == 0
+    monkeypatch.setattr(SimulationManager, 'prepare_simulation',
+                        lambda self, **kw: MagicMock(to_simple_dict=lambda: {}))
+    client.post('/api/simulation/prepare', json=body, headers=as_company('co_a'))
+    assert used()['runs']['used'] == 1
+
+
+def test_generate_profiles_charges_and_failure_refunds(trusted, client, world, monkeypatch):
+    reader = MagicMock()
+    reader.return_value.filter_defined_entities.side_effect = RuntimeError('zep')
+    monkeypatch.setattr('app.api.simulation.ZepEntityReader', reader)
+    r = client.post('/api/simulation/generate-profiles', json={'graph_id': 'g_a'}, headers=as_company('co_a'))
+    assert r.status_code == 202
+    assert used()['runs']['used'] == 0
+    reader.return_value.filter_defined_entities.side_effect = None
+    reader.return_value.filter_defined_entities.return_value.filtered_count = 0
+    client.post('/api/simulation/generate-profiles', json={'graph_id': 'g_a'}, headers=as_company('co_a'))
+    assert used()['runs']['used'] == 0
+
+
+def test_ontology_rate_limit(trusted, client, world, monkeypatch):
+    monkeypatch.setattr('app.api.graph.OntologyGenerator',
+                        lambda: MagicMock(generate=lambda **kw: {'entity_types': [], 'edge_types': []}))
+    def post():
+        return client.post('/api/graph/ontology/generate', headers=as_company('co_a'),
+                           data={'simulation_requirement': 'r',
+                                 'files': (io.BytesIO(b'hello world'), 'a.txt')},
+                           content_type='multipart/form-data')
+    for _ in range(Config.ONTOLOGY_PER_HOUR):
+        assert post().status_code == 202
+    r = post()
+    assert r.status_code == 429
+    body = r.get_json()
+    assert body['cap'] == 'ontology' and body['resets'] is None
+    assert body['error'] == "Too many new projects in the last hour. Try again later."
+
+
+def test_admin_and_trust_off_are_uncapped(trusted, client, world, agent, monkeypatch):
+    admin = {**CLIENT_HEADERS, 'X-Admin-Key': KEY}
+    for _ in range(11):
+        assert chat(client, world, admin).status_code == 200
+    assert used()['questions']['used'] == 0
+    monkeypatch.setattr(Config, 'TRUST_PROXY_IDENTITY', False)
+    for _ in range(11):
+        assert chat(client, world, admin).status_code == 200
+
+
+def test_untrusted_start_is_not_clamped_or_charged(client, world, runner):
+    r = client.post('/api/simulation/start', json={'simulation_id': world['simulation_id'], 'max_rounds': 50},
+                    headers=CLIENT_HEADERS)
+    assert r.status_code == 200
+    assert runner.call_args.kwargs['max_rounds'] == 50
+    assert used()['runs']['used'] == 0
