@@ -280,6 +280,18 @@ class TaskManager:
                 tasks = [t for t in tasks if t.task_type == task_type]
             return [t.to_dict() for t in sorted(tasks, key=lambda x: x.created_at, reverse=True)]
 
+    def delete_task(self, task_id: str) -> bool:
+        """Remove a task from memory and disk. True if it existed."""
+        with self._task_lock:
+            existed = self._tasks.pop(task_id, None) is not None
+            self._last_persist.pop(task_id, None)
+            try:
+                os.remove(self._task_path(task_id))
+                existed = True
+            except OSError:
+                pass
+            return existed
+
     def cleanup_old_tasks(self, max_age_hours: int = 24):
         """Clean up old finished tasks (memory and disk)"""
         cutoff = datetime.now() - timedelta(hours=max_age_hours)

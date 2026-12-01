@@ -475,6 +475,15 @@ class SimulationManager:
         """Get simulation state"""
         return self._load_simulation_state(simulation_id)
 
+    def delete_simulation(self, simulation_id: str) -> bool:
+        """Remove a simulation's directory (state, profiles, run state)."""
+        import shutil
+        sim_dir = self._get_simulation_dir(simulation_id)
+        if not os.path.isdir(sim_dir):
+            return False
+        shutil.rmtree(sim_dir)
+        return True
+
     def list_simulations(self, project_id: Optional[str] = None) -> List[SimulationState]:
         """List all simulations"""
         simulations = []
