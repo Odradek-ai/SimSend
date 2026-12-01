@@ -65,6 +65,11 @@ def create_app(config_class=Config):
     recovered = ProjectManager.recover_interrupted_builds()
     if recovered and should_log_startup:
         logger.info(f"Reset {recovered} project(s) left in graph_building by a previous run")
+    # Their counted runs were lost to the restart, not used: give them back.
+    from .services.usage import refund_interrupted_jobs
+    refunded = refund_interrupted_jobs()
+    if refunded and should_log_startup:
+        logger.info(f"Gave back the runs of {refunded} job(s) interrupted by a previous run")
 
     # Reject path-traversal attempts in resource ids (URL, query, and JSON body)
     # before any view runs.

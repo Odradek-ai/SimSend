@@ -536,10 +536,13 @@ def prepare_simulation():
         
         # A prepare task will run: count it. If the limit is reached, release the
         # task so a later /prepare isn't blocked by it.
+        charge = None
         try:
             charge = caps.charge_stage(state.project_id, 'prepare')
+            caps.remember_charge(task_id, charge)
         except BaseException:
             task_manager.fail_task(task_id, "Failed to start preparation")
+            caps.refund(charge)
             raise
 
         # ========== Synchronously get entity count (before starting background task) ==========
@@ -1415,6 +1418,7 @@ def generate_profiles():
                 task_type="profiles_generate",
                 metadata={"graph_id": graph_id, "platform": platform}
             )
+            caps.remember_charge(task_id, charge)
         except BaseException:
             caps.refund(charge)
             raise
@@ -1571,6 +1575,9 @@ def start_simulation():
         # Limits for signed-in users, decided before anything is stopped, wiped
         # or rewritten: a refusal must leave the simulation as it was. The
         # simulation being restarted doesn't count as another running one.
+        # A run that failed on our side doesn't use up `simulate`: the retry is
+        # part of the same run.
+        caps.forgive_failed_simulation(simulation_id, state.project_id)
         caps.ensure_none_running(exclude=simulation_id)
         caps.check_stage(state.project_id, 'simulate')
 
