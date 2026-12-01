@@ -15,6 +15,8 @@ from ..services.text_processor import TextProcessor
 from ..utils.file_parser import FileParser
 from ..utils.logger import get_logger
 from ..utils.jobs import submit_job
+from ..utils.identity import current_company
+from ..utils.ownership import visible_only
 from ..utils.validation import InputError, parse_bool, parse_int, query_int
 from ..models.task import TaskManager, TaskStatus
 from ..models.project import ProjectManager, ProjectStatus
@@ -51,6 +53,8 @@ def get_project(project_id: str):
         "data": project.to_dict()
     })
 
+_ALL = 1_000_000
+
 
 @graph_bp.route('/project/list', methods=['GET'])
 def list_projects():
@@ -61,7 +65,9 @@ def list_projects():
         limit = query_int('limit', default=50, minimum=1, maximum=500)
     except InputError as e:
         return error_response(e, "Invalid parameters")
-    projects = ProjectManager.list_projects(limit=limit)
+    # Filter before the limit, so other companies' newer projects can't push
+    # the caller's own off the list.
+    projects = visible_only(ProjectManager.list_projects(limit=_ALL), lambda p: p.company_id)[:limit]
 
     return jsonify({
         "success": True,
@@ -173,7 +179,7 @@ def generate_ontology():
             }), 400
 
         # Create project
-        project = ProjectManager.create_project(name=project_name)
+        project = ProjectManager.create_project(name=project_name, company_id=current_company())
         project.simulation_requirement = simulation_requirement
         logger.info(f"Created project: {project.project_id}")
 
@@ -609,7 +615,8 @@ def list_tasks():
     List all tasks
     """
     # list_tasks() already returns a list of dicts (not Task objects).
-    tasks = TaskManager().list_tasks()
+    tasks = visible_only(
+        TaskManager().list_tasks(), lambda t: (t.get('metadata') or {}).get('company_id'))
 
     return jsonify({
         "success": True,

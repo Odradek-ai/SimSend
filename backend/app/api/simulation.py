@@ -18,6 +18,7 @@ from ..services.simulation_manager import SimulationManager, SimulationStatus
 from ..services.simulation_runner import SimulationRunner
 from ..utils.logger import get_logger
 from ..utils.jobs import submit_job
+from ..utils.ownership import cached, company_of_project, visible_only
 from ..utils.atomic_io import atomic_write_json
 from ..utils.validation import (
     InputError, parse_bool, parse_int, parse_platform, parse_string_list,
@@ -822,6 +823,12 @@ def get_simulation(simulation_id: str):
         return error_response(e, "Failed to get simulation status")
 
 
+def _sim_owner():
+    """Owner lookup for a simulation state: the company of its project."""
+    owner_of_project = cached(company_of_project)
+    return lambda state: owner_of_project(state.project_id)
+
+
 @simulation_bp.route('/list', methods=['GET'])
 def list_simulations():
     """
@@ -835,6 +842,7 @@ def list_simulations():
         
         manager = SimulationManager()
         simulations = manager.list_simulations(project_id=project_id)
+        simulations = visible_only(simulations, _sim_owner())
         
         return jsonify({
             "success": True,
@@ -916,7 +924,7 @@ def get_simulation_history():
         limit = query_int('limit', default=20, minimum=1, maximum=200)
         
         manager = SimulationManager()
-        simulations = manager.list_simulations()
+        simulations = visible_only(manager.list_simulations(), _sim_owner())
         # Newest first, so the limit keeps the most recent simulations
         simulations.sort(key=lambda s: s.created_at or "", reverse=True)
         simulations = simulations[:limit]

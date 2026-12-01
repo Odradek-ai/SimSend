@@ -72,6 +72,28 @@ def company_of_task(tid):
     return (task.metadata or {}).get('company_id')
 
 
+def visible_only(items, owner_of):
+    """Keep the items the caller can see; everything when not user-scoped.
+
+    ``owner_of(item)`` returns the item's owner; results are cached per call
+    by the caller's own resolver (see ``cached``).
+    """
+    if not user_scoped():
+        return list(items)
+    return [item for item in items if can_see(owner_of(item))]
+
+
+def cached(resolver):
+    """Memoise a one-argument resolver for the length of one request."""
+    seen = {}
+
+    def lookup(key):
+        if key not in seen:
+            seen[key] = resolver(key)
+        return seen[key]
+    return lookup
+
+
 _RESOLVERS = {
     'project_id': company_of_project,
     'simulation_id': company_of_simulation,
