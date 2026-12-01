@@ -27,18 +27,36 @@ def refund(charge: Optional[usage.Charge]) -> None:
         usage.refund(charge)
 
 
+class _Questions:
+    """Handle for questions charged by ``questions``; ``refund`` is idempotent."""
+
+    def __init__(self, company=None, n=0):
+        self._company, self._n = company, n
+
+    def refund(self) -> None:
+        if self._n:
+            usage.refund_questions(self._company, self._n)
+            self._n = 0
+
+    def refund_unless_success(self, result) -> None:
+        """Give the questions back when ``result`` says the work wasn't done."""
+        if not (isinstance(result, dict) and result.get('success')):
+            self.refund()
+
+
 @contextmanager
 def questions(n: int):
     """Count ``n`` questions before the body runs; give them back if it raises."""
     if not user_scoped() or n <= 0:
-        yield
+        yield _Questions()
         return
     company = current_company()
     usage.charge_questions(company, n)
+    handle = _Questions(company, n)
     try:
-        yield
+        yield handle
     except BaseException:
-        usage.refund_questions(company, n)
+        handle.refund()
         raise
 
 

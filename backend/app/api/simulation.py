@@ -2219,7 +2219,7 @@ def interview_agent():
         # Optimize prompt, add prefix to prevent Agent from invoking tools
         optimized_prompt = optimize_interview_prompt(prompt)
         
-        with caps.questions(1):
+        with caps.questions(1) as q:
             result = SimulationRunner.interview_agent(
                 simulation_id=simulation_id,
                 agent_id=agent_id,
@@ -2227,6 +2227,7 @@ def interview_agent():
                 platform=platform,
                 timeout=timeout
             )
+            q.refund_unless_success(result)
 
         return jsonify({
             "success": result.get("success", False),
@@ -2349,13 +2350,14 @@ def interview_agents_batch():
             optimized_interview['prompt'] = optimize_interview_prompt(interview.get('prompt', ''))
             optimized_interviews.append(optimized_interview)
 
-        with caps.questions(len(interviews)):
+        with caps.questions(len(interviews)) as q:
             result = SimulationRunner.interview_agents_batch(
                 simulation_id=simulation_id,
                 interviews=optimized_interviews,
                 platform=platform,
                 timeout=timeout
             )
+            q.refund_unless_success(result)
 
         return jsonify({
             "success": result.get("success", False),
@@ -2442,13 +2444,14 @@ def interview_all_agents():
         if user_scoped():
             config = SimulationManager().get_simulation_config(simulation_id) or {}
             agent_count = len(config.get('agent_configs', []))
-        with caps.questions(agent_count):
+        with caps.questions(agent_count) as q:
             result = SimulationRunner.interview_all_agents(
                 simulation_id=simulation_id,
                 prompt=optimized_prompt,
                 platform=platform,
                 timeout=timeout
             )
+            q.refund_unless_success(result)
 
         return jsonify({
             "success": result.get("success", False),
