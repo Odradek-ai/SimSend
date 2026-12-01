@@ -862,3 +862,107 @@ def test_double_click_start_charges_once(trusted, client, world, runner, monkeyp
     project = ProjectManager.get_project(pid)
     assert project.run_stages == ['simulate']
     assert getattr(project, 'simulate_owner', None) == owner
+
+
+# ---- The real runner refuses a second start while the first is still starting ----
+
+@pytest.fixture
+def real_runner(monkeypatch, world):
+    """The real ``SimulationRunner.start_simulation`` with Popen and the monitor faked.
+
+    ``hook['between']`` runs once, while the first start sits between saving
+    STARTING and spawning its process. ``popens`` lists every process spawned.
+    """
+    import json
+    import os
+    from app.services import simulation_runner as sr
+    from app.services.simulation_runner import SimulationRunner
+    for name in ('_run_states', '_processes', '_monitor_threads', '_stdout_files',
+                 '_stderr_files', '_graph_memory_enabled'):
+        monkeypatch.setattr(SimulationRunner, name, {})
+    make_ready_sim(world)
+    sim_dir = os.path.join(SimulationRunner.RUN_STATE_DIR, world['simulation_id'])
+    os.makedirs(sim_dir, exist_ok=True)
+    with open(os.path.join(sim_dir, 'simulation_config.json'), 'w') as f:
+        json.dump({'time_config': {'total_simulation_hours': 2, 'minutes_per_round': 60}}, f)
+    popens = []
+
+    class FakeProcess:
+        def __init__(self, *a, **k):
+            self.pid = 10 ** 7 + len(popens)
+            self.returncode = None
+            popens.append(self)
+
+        def poll(self):
+            return self.returncode
+
+    monkeypatch.setattr(sr.subprocess, 'Popen', FakeProcess)
+    monkeypatch.setattr(SimulationRunner, '_monitor_simulation', classmethod(lambda cls, *a, **k: None))
+    # Never signal a real process group from a test.
+    monkeypatch.setattr(SimulationRunner, '_terminate_process',
+                        classmethod(lambda cls, process, *a, **k: setattr(process, 'returncode', -15)))
+    monkeypatch.setattr(SimulationRunner, 'get_running_simulations', classmethod(lambda cls: []))
+    archive = SimulationRunner._archive_previous_run_logs.__func__
+    hook = {}
+
+    def archive_then_hook(cls, d):
+        between = hook.pop('between', None)
+        if between:
+            between()
+        return archive(cls, d)
+    monkeypatch.setattr(SimulationRunner, '_archive_previous_run_logs', classmethod(archive_then_hook))
+    yield {'popens': popens, 'hook': hook}
+    for f in SimulationRunner._stdout_files.values():
+        f.close()
+
+
+def _double_click(client, world, real_runner, headers):
+    import threading
+    second = {}
+
+    def r2():
+        t = threading.Thread(target=lambda: second.setdefault('r', client.post(
+            '/api/simulation/start', json={'simulation_id': world['simulation_id']}, headers=headers)))
+        t.start()
+        t.join()
+    real_runner['hook']['between'] = r2
+    r1 = client.post('/api/simulation/start', json={'simulation_id': world['simulation_id']}, headers=headers)
+    return r1, second['r']
+
+
+@pytest.mark.parametrize('free_runs', [1, 2])
+def test_real_double_click_starts_and_charges_once(trusted, client, world, real_runner, monkeypatch,
+                                                   free_runs):
+    from app.models.project import ProjectManager
+    monkeypatch.setattr(Config, 'FREE_RUNS_PER_MONTH', free_runs)
+    r1, r2 = _double_click(client, world, real_runner, as_company('co_a'))
+    assert r1.status_code == 200, r1.get_json()
+    assert r2.status_code in (409, 429), r2.get_json()
+    assert len(real_runner['popens']) == 1
+    assert used()['runs']['used'] == 1
+    project = ProjectManager.get_project(world['project_id'])
+    assert project.run_stages == ['simulate']
+    assert project.simulate_owner['simulation_id'] == world['simulation_id']
+
+
+def test_real_double_click_untrusted_spawns_one_process(client, world, real_runner):
+    r1, r2 = _double_click(client, world, real_runner, CLIENT_HEADERS)
+    assert r1.status_code == 200, r1.get_json()
+    assert r2.status_code == 409, r2.get_json()
+    assert len(real_runner['popens']) == 1
+
+
+def test_real_force_restart_of_running_simulation(client, world, real_runner, monkeypatch):
+    from app.services.simulation_runner import RunnerStatus, SimulationRunner
+    monkeypatch.setattr('app.api.simulation._check_simulation_prepared', lambda sid: (True, {}))
+    start = lambda **extra: client.post(  # noqa: E731
+        '/api/simulation/start', json={'simulation_id': world['simulation_id'], **extra},
+        headers=CLIENT_HEADERS)
+    assert start().status_code == 200
+    assert SimulationRunner.get_run_state(world['simulation_id']).runner_status == RunnerStatus.RUNNING
+    assert start().status_code == 400  # running: stop it first, or force
+    r = start(force=True)
+    assert r.status_code == 200, r.get_json()
+    assert r.get_json()['data']['force_restarted'] is True
+    first, second = real_runner['popens']
+    assert first.returncode is not None and second.returncode is None
