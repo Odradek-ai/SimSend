@@ -23,6 +23,9 @@ from typing import Optional
 from ..config import Config
 from ..models.project import ProjectManager
 from ..utils.atomic_io import atomic_write_json
+from ..utils.logger import get_logger
+
+logger = get_logger('mirofish.usage')
 
 STAGES = ('graph', 'prepare', 'simulate', 'report')
 _ONTOLOGY_WINDOW_SECONDS = 3600
@@ -84,9 +87,12 @@ def _load() -> dict:
     try:
         with open(_path(), 'r', encoding='utf-8') as f:
             data = json.load(f)
-        return data if isinstance(data, dict) else {}
     except FileNotFoundError:
         return {}
+    if not isinstance(data, dict):
+        # Like corrupt JSON: refuse rather than start counting from zero.
+        raise ValueError('usage.json does not hold an object')
+    return data
 
 
 def _save(data: dict) -> None:
@@ -259,7 +265,12 @@ def refund_interrupted_jobs() -> int:
         except (KeyError, TypeError):
             continue
         charge._task[0] = task['task_id']
-        refund(charge)
+        try:
+            refund(charge)
+        except Exception as exc:
+            # Leave it for the next start rather than keep the app from starting.
+            logger.warning(f"Could not give back the charge of task {task['task_id']}: {exc}")
+            continue
         refunded += 1
     return refunded
 

@@ -134,3 +134,17 @@ def test_company_with_trailing_newline_is_401(trusted, app):
         from app.utils.identity import resolve_identity
         resp = resolve_identity()
     assert resp[1] == 401
+
+
+def test_wrong_admin_key_from_loopback_is_401(trusted, client):
+    r = client.get('/api/simulation/list',
+                   headers={**CLIENT_HEADERS, 'X-Admin-Key': 'x' * 32},
+                   environ_base={'REMOTE_ADDR': '127.0.0.1'})
+    assert r.status_code == 401
+    assert r.get_json() == {'success': False, 'error': 'Not signed in'}
+
+
+def test_safe_id_rejects_trailing_newline():
+    from app.utils.validation import is_safe_id
+    assert is_safe_id('sim_abc') is True
+    assert is_safe_id('sim_abc\n') is False

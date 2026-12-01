@@ -676,3 +676,72 @@ def test_used_run_is_reported_before_a_running_simulation(trusted, client, world
 def _project_of_sim(simulation_id):
     from app.services.simulation_manager import SimulationManager
     return SimulationManager().get_simulation(simulation_id).project_id
+
+
+# ---- A job that fails gives the run back even if recording the failure fails ----
+
+@pytest.fixture
+def pool_like(monkeypatch):
+    """Run jobs inline but, like the real pool, keep their exceptions from the view."""
+    def run(fn, *args, **kwargs):
+        try:
+            fn(*args, **kwargs)
+        except Exception:
+            pass
+    for mod in ('graph', 'simulation', 'report'):
+        monkeypatch.setattr(f'app.api.{mod}.submit_job', run)
+
+
+@pytest.fixture
+def failing_task_failure(monkeypatch):
+    from app.models.task import TaskManager, TaskStatus
+    real = TaskManager.update_task
+
+    def update(self, task_id, status=None, **kw):
+        if status == TaskStatus.FAILED:
+            raise OSError('disk full')
+        return real(self, task_id, status=status, **kw)
+    monkeypatch.setattr(TaskManager, 'update_task', update)
+
+
+def test_failed_jobs_refund_before_recording_the_failure(trusted, client, world, builder, pool_like,
+                                                         failing_task_failure, monkeypatch):
+    from app.models.project import ProjectManager
+    builder.create_graph.side_effect = RuntimeError('zep down')
+    build(client, ready_project())
+    assert used()['runs']['used'] == 0
+
+    pr = ProjectManager.get_project(world['project_id'])
+    pr.simulation_requirement = 'req'
+    ProjectManager.save_project(pr)
+    agent = MagicMock()
+    agent.generate_report.side_effect = RuntimeError('model down')
+    monkeypatch.setattr('app.api.report.ReportAgent', lambda **kw: agent)
+    client.post('/api/report/generate', json={'simulation_id': world['simulation_id'],
+                                              'force_regenerate': True}, headers=as_company('co_a'))
+    assert used()['runs']['used'] == 0
+
+    reader = MagicMock()
+    reader.return_value.filter_defined_entities.side_effect = RuntimeError('zep')
+    monkeypatch.setattr('app.api.simulation.ZepEntityReader', reader)
+    client.post('/api/simulation/generate-profiles', json={'graph_id': 'g_a'}, headers=as_company('co_a'))
+    assert used()['runs']['used'] == 0
+
+    from app.services.simulation_manager import SimulationManager
+    monkeypatch.setattr('app.api.simulation._check_simulation_prepared', lambda sid: (False, {}))
+
+    def boom(self, **kw):
+        raise RuntimeError('model')
+    monkeypatch.setattr(SimulationManager, 'prepare_simulation', boom)
+    client.post('/api/simulation/prepare', json={'simulation_id': world['simulation_id']},
+                headers=as_company('co_a'))
+    assert used()['runs']['used'] == 0
+
+
+def test_restart_with_unreadable_usage_file_still_starts(data_dirs, make_app):
+    from app.models.task import TaskManager
+    pid = ready_project()
+    _interrupted_task(data_dirs, pid)
+    (data_dirs['uploads'] / 'usage.json').write_text('[]')
+    make_app()
+    assert 'refunded' not in TaskManager().get_task('job1').metadata['charge']

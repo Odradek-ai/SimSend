@@ -542,8 +542,8 @@ def prepare_simulation():
             charge = caps.charge_stage(state.project_id, 'prepare')
             caps.remember_charge(task_id, charge)
         except BaseException:
-            task_manager.fail_task(task_id, "Failed to start preparation")
             caps.refund(charge)
+            task_manager.fail_task(task_id, "Failed to start preparation")
             raise
 
         # ========== Synchronously get entity count (before starting background task) ==========
@@ -571,8 +571,8 @@ def prepare_simulation():
             manager.save_simulation_state(state)
         except Exception:
             # Don't leave a pending task that would block every later /prepare.
-            task_manager.fail_task(task_id, "Failed to start preparation")
             caps.refund(charge)
+            task_manager.fail_task(task_id, "Failed to start preparation")
             raise
         
         # Define background task
@@ -663,8 +663,8 @@ def prepare_simulation():
                 # Task completed
                 if charge is not None and result_state.status == SimulationStatus.FAILED:
                     # e.g. the graph has no matching entities: nothing was prepared.
-                    task_manager.fail_task(task_id, result_state.error or "Failed to prepare simulation")
                     caps.refund(charge)
+                    task_manager.fail_task(task_id, result_state.error or "Failed to prepare simulation")
                     return
 
                 task_manager.complete_task(
@@ -673,9 +673,10 @@ def prepare_simulation():
                 )
                 
             except Exception as e:
+                # Give the run back first: recording the failure may fail too.
+                caps.refund(charge)
                 error = public_task_error(e, "Failed to prepare simulation")
                 task_manager.fail_task(task_id, error)
-                caps.refund(charge)
 
                 # Update simulation status to failed
                 state = manager.get_simulation(simulation_id)
@@ -688,8 +689,8 @@ def prepare_simulation():
         try:
             submit_job(run_prepare)
         except BaseException:
-            task_manager.fail_task(task_id, "Failed to start preparation")
             caps.refund(charge)
+            task_manager.fail_task(task_id, "Failed to start preparation")
             raise
         
         return jsonify({
@@ -1437,8 +1438,8 @@ def generate_profiles():
                     enrich_with_edges=True
                 )
                 if filtered.filtered_count == 0:
-                    task_manager.fail_task(task_id, "No matching entities found")
                     caps.refund(charge)
+                    task_manager.fail_task(task_id, "No matching entities found")
                     return
         
                 task_manager.update_task(
@@ -1463,14 +1464,15 @@ def generate_profiles():
                     "profiles": profiles_data
                 })
             except Exception as e:
-                task_manager.fail_task(task_id, public_task_error(e, "Failed to generate profiles"))
+                # Give the run back first: recording the failure may fail too.
                 caps.refund(charge)
+                task_manager.fail_task(task_id, public_task_error(e, "Failed to generate profiles"))
 
         try:
             submit_job(run_generate_profiles)
         except BaseException:
-            task_manager.fail_task(task_id, "Failed to start profile generation")
             caps.refund(charge)
+            task_manager.fail_task(task_id, "Failed to start profile generation")
             raise
         
         return jsonify({

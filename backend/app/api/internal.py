@@ -25,6 +25,11 @@ def _fail(message, status):
 
 @internal_bp.route('/company/<company_id>', methods=['DELETE'])
 def delete_company(company_id):
+    # Browsers reach the backend only through the proxy, which always adds the
+    # identity headers; a call from the platform's server never carries them.
+    if request.headers.get('X-SimSend-User') is not None \
+            or request.headers.get('X-SimSend-Company') is not None:
+        return _fail('Forbidden', 403)
     secret = Config.INTERNAL_SECRET
     if not secret:
         return _fail('Internal deletion is not configured', 503)

@@ -186,3 +186,17 @@ def test_usage_endpoint_404_without_trust(client):
     r = client.get('/api/usage')
     assert r.status_code == 404
     assert r.get_json() == {'success': False, 'error': 'Not found'}
+
+
+def test_usage_file_that_is_not_an_object_is_an_error(data_dirs):
+    import os
+    path = os.path.join(Config.UPLOAD_FOLDER, 'usage.json')
+    for text in ('[1, 2]', '"x"', '{bad'):
+        with open(path, 'w') as f:
+            f.write(text)
+        with pytest.raises(ValueError):
+            usage._load()
+        with pytest.raises(ValueError):
+            usage.charge_questions('co_a', 1)
+        with open(path) as f:
+            assert f.read() == text  # never overwritten with a fresh count

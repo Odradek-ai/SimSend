@@ -18,7 +18,7 @@ from flask import request, jsonify
 # ``report_3fcfa57ee215``, ``proj_94cf3a1d505f``, hex/uuid task ids, and
 # uuid entity ids. All fit within this allowlist; nothing legitimate contains a
 # path separator, dot-segment, or whitespace.
-SAFE_ID_RE = re.compile(r'^[A-Za-z0-9_-]+$')
+SAFE_ID_RE = re.compile(r'[A-Za-z0-9_-]+')  # use with fullmatch
 
 # View-arg names that are used to build filesystem paths or that must otherwise
 # be safe single tokens. Any matched URL parameter with one of these names is
@@ -65,7 +65,7 @@ def is_safe_id(value) -> bool:
     return (
         isinstance(value, str)
         and 0 < len(value) <= _MAX_ID_LEN
-        and SAFE_ID_RE.match(value) is not None
+        and SAFE_ID_RE.fullmatch(value) is not None
     )
 
 
