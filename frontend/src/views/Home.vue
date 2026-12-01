@@ -2,9 +2,9 @@
   <div class="home-container">
     <!-- Top Navigation Bar -->
     <nav class="navbar">
-      <div class="nav-brand"></div>
+      <div class="nav-brand">Built on MiroFish (AGPL-3.0)</div>
       <div class="nav-links">
-        <a href="https://github.com/666ghj/MiroFish" target="_blank" class="github-link">
+        <a href="https://github.com/Odradek-ai/SimSend" target="_blank" class="github-link">
           Visit our GitHub <span class="arrow">↗</span>
         </a>
       </div>
@@ -28,7 +28,7 @@
 
           <div class="hero-desc">
             <p>
-              Even from a single document, <span class="highlight-bold">MiroFish</span> can extract real-world market signals to auto-generate a parallel world with up to <span class="highlight-orange">millions of consumer agents</span>. Inject campaign variables from a god's-eye view and find the <span class="highlight-code">”local optimum”</span> across complex audience interactions.
+              Even from a single document, <span class="highlight-bold">SimSend</span> can extract real-world market signals to auto-generate a parallel world with up to <span class="highlight-orange">millions of consumer agents</span>. Inject campaign variables from a god's-eye view and find the <span class="highlight-code">”local optimum”</span> across complex audience interactions.
             </p>
             <p class="slogan-text">
               Let campaigns rehearse among agents, let strategy emerge from simulation<span class="blinking-cursor">_</span>
@@ -39,10 +39,6 @@
         </div>
         
         <div class="hero-right">
-          <!-- Logo area -->
-          <div class="logo-container">
-            <img src="../assets/logo/MiroFish_logo_left.jpeg" alt="MiroFish Logo" class="hero-logo" />
-          </div>
           
           <button class="scroll-down-btn" @click="scrollToBottom">
             ↓
@@ -182,7 +178,7 @@
                   rows="6"
                   :disabled="loading"
                 ></textarea>
-                <div class="model-badge">Engine: MiroFish-V1.0</div>
+                <div class="model-badge">Engine: SimSend v1.0</div>
               </div>
             </div>
 
@@ -346,9 +342,8 @@ const startSimulation = () => {
 
 .nav-brand {
   font-family: var(--font-mono);
-  font-weight: 800;
-  letter-spacing: 1px;
-  font-size: 1.2rem;
+  font-weight: 500;
+  font-size: 0.85rem;
 }
 
 .nav-links {
