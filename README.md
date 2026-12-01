@@ -148,14 +148,14 @@ To try platform mode locally, set `SIMSEND_TRUST_PROXY_IDENTITY=on` for the back
 ### Production (no dev servers)
 
 ```bash
-npm start    # builds the frontend, then serves UI + API with waitress on http://localhost:5001 (built for the /app/feedback/ base path, so serve it behind a proxy that strips that prefix)
+npm start    # builds the frontend, then serves UI + API with waitress on http://localhost:5001 (open http://127.0.0.1:5001/app/feedback/)
 ```
 
 ### Docker
 
 ```bash
 cp .env.example .env    # Configure API keys
-docker compose up -d    # UI + API on http://localhost:5001, meant to sit behind a reverse proxy
+docker compose up -d    # UI + API on http://127.0.0.1:5001/app/feedback/
 ```
 
 The image builds the frontend and serves it from the backend with waitress, runs as a non-root user (uid 1000), and persists `backend/uploads` and `backend/logs`. The port is published on `127.0.0.1` only; set `BIND_ADDRESS=0.0.0.0` to expose it (put it behind a reverse proxy and set `ADMIN_API_KEY`). On Linux, make sure the mounted `backend/uploads` and `backend/logs` directories are writable by uid 1000.
@@ -180,7 +180,7 @@ npm run lint # frontend ESLint
 
 ## Usage
 
-1. **Open** `http://localhost:3000/app/feedback/` (dev)
+1. **Open** `http://localhost:3000/app/feedback/` (dev) or `http://127.0.0.1:5001/app/feedback/` (`npm start` / Docker)
 2. **Upload** one or more market research documents (PDF, Markdown, TXT)
 3. **Describe** your campaign brief — e.g., *"Simulate consumer reactions to a new eco-friendly packaging launch for our premium skincare line targeting young urban professionals"*
 4. **Click** "Launch Simulation Engine" and follow the 5-step workflow

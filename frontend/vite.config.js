@@ -27,7 +27,7 @@ export default defineConfig(({ mode }) => {
     server: {
       host: frontendHost,
       port: frontendPort,
-      open: openBrowser,
+      open: openBrowser ? '/app/feedback/' : false,
       proxy: {
         // /app/feedback/api/... -> Flask /api/... (nginx does the same in production)
         '/app/feedback/api': {
