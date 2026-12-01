@@ -126,3 +126,24 @@ def test_short_internal_secret_is_a_config_error(monkeypatch):
     assert 'SIMSEND_INTERNAL_SECRET must be at least 32 characters' in Config.validate()
     monkeypatch.setattr(Config, 'INTERNAL_SECRET', '')
     assert not any('INTERNAL_SECRET' in e for e in Config.validate())
+
+
+def test_trust_on_options_without_identity_is_401(trusted, client):
+    r = client.options('/api/simulation/list')
+    assert r.status_code == 401
+
+
+def test_id_with_trailing_newline_is_invalid():
+    from app.utils.identity import _valid_id
+    assert _valid_id('co_a') is True
+    assert _valid_id('co_a\n') is False
+
+
+def test_company_with_trailing_newline_is_401(trusted, app):
+    with app.test_request_context('/api/simulation/list', method='GET',
+                                  headers={'X-SimSend-User': 'u_1', 'X-SimSend-Company': 'co_a'}):
+        from flask import request
+        request.environ['HTTP_X_SIMSEND_COMPANY'] = 'co_a\n'
+        from app.utils.identity import resolve_identity
+        resp = resolve_identity()
+    assert resp[1] == 401
