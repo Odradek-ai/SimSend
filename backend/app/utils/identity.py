@@ -24,6 +24,10 @@ _ID_RE = re.compile(r'^[A-Za-z0-9_-]{1,128}$')
 _LOOPBACK = ('127.0.0.1', '::1')
 
 
+def _valid_id(value) -> bool:
+    return bool(value) and _ID_RE.fullmatch(value) is not None
+
+
 @dataclass(frozen=True)
 class Identity:
     user: Optional[str]
@@ -48,7 +52,7 @@ def resolve_identity():
     g.identity = None
     if not Config.TRUST_PROXY_IDENTITY:
         return None
-    if not request.path.startswith('/api/') or request.method == 'OPTIONS':
+    if not request.path.startswith('/api/'):
         return None
 
     user = request.headers.get(USER_HEADER)
@@ -58,7 +62,7 @@ def resolve_identity():
             g.identity = Identity(None, None, True)
             return None
         return _not_signed_in()
-    if not (user and company and _ID_RE.match(user) and _ID_RE.match(company)):
+    if not (_valid_id(user) and _valid_id(company)):
         return _not_signed_in()
     g.identity = Identity(user, company, False)
     return None
