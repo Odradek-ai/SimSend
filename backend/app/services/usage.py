@@ -1,0 +1,190 @@
+"""
+Monthly free allowance: runs, questions and the ontology rate limit.
+
+Counts live in ``<UPLOAD_FOLDER>/usage.json`` as
+``{company: {"YYYY-MM": {"runs": n, "questions": n}}}``. A *run* is one pass
+through the stages graph, prepare, simulate and report; repeating a stage the
+current run already used starts a new run. The project's ``run_stages`` list
+tracks which stages the current run has used.
+
+One lock (``ProjectManager``'s write lock, an RLock) guards both ``usage.json``
+and the ``run_stages`` read-modify-write, so the two can never disagree and
+concurrent charges for the same project start exactly one run.
+"""
+
+import json
+import os
+import threading
+from collections import deque
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Optional
+
+from ..config import Config
+from ..models.project import ProjectManager
+from ..utils.atomic_io import atomic_write_json
+
+STAGES = ('graph', 'prepare', 'simulate', 'report')
+_ONTOLOGY_WINDOW_SECONDS = 3600
+
+_ontology = {}  # company -> deque of timestamps (seconds)
+_ontology_lock = threading.Lock()
+
+
+def _now() -> datetime:
+    """Current time, aware UTC. Tests replace this to freeze the clock."""
+    return datetime.now(timezone.utc)
+
+
+class CapReached(Exception):
+    def __init__(self, cap: str, resets: Optional[str] = None, message: Optional[str] = None):
+        self.cap = cap
+        self.resets = resets
+        self.message = message or f'The {cap} limit has been reached.'
+        super().__init__(self.message)
+
+
+@dataclass(frozen=True)
+class Charge:
+    company: str
+    project_id: str
+    stage: str
+    new_run: bool
+    # Month the run was counted in, and a one-shot flag so refund() is safe to repeat.
+    month: Optional[str] = None
+    _refunded: list = field(default_factory=lambda: [False], repr=False, compare=False)
+
+
+def month_key(now: Optional[datetime] = None) -> str:
+    return (now or _now()).strftime('%Y-%m')
+
+
+def resets_on(now: Optional[datetime] = None) -> str:
+    now = now or _now()
+    year, month = (now.year + 1, 1) if now.month == 12 else (now.year, now.month + 1)
+    return f'{year:04d}-{month:02d}-01'
+
+
+def _path() -> str:
+    return os.path.join(Config.UPLOAD_FOLDER, 'usage.json')
+
+
+def _load() -> dict:
+    try:
+        with open(_path(), 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except FileNotFoundError:
+        return {}
+
+
+def _save(data: dict) -> None:
+    atomic_write_json(_path(), data)
+
+
+def _bucket(data: dict, company: str, month: str) -> dict:
+    return data.setdefault(company, {}).setdefault(month, {'runs': 0, 'questions': 0})
+
+
+def _cap(cap: str) -> CapReached:
+    sentences = {
+        'runs': 'You have used this month\'s free runs.',
+        'questions': 'You have used this month\'s free questions.',
+    }
+    return CapReached(cap, resets_on(), sentences[cap])
+
+
+def snapshot(company: str) -> dict:
+    with ProjectManager.locked():
+        month = _load().get(company, {}).get(month_key(), {})
+    return {
+        'runs': {'used': int(month.get('runs', 0)), 'free': Config.FREE_RUNS_PER_MONTH},
+        'questions': {'used': int(month.get('questions', 0)), 'free': Config.FREE_QUESTIONS_PER_MONTH},
+        'resets': resets_on(),
+    }
+
+
+def charge_stage(company: str, project_id: str, stage: str) -> Charge:
+    if stage not in STAGES:
+        raise ValueError(f'Unknown stage: {stage}')
+    with ProjectManager.locked():
+        project = ProjectManager.get_project(project_id)
+        if project is None:
+            raise ValueError(f'Project not found: {project_id}')
+        stages = list(project.run_stages or [])
+        if stages and stage not in stages:
+            ProjectManager.update_project(project_id, lambda p: p.run_stages.append(stage))
+            return Charge(company, project_id, stage, False)
+
+        month = month_key()
+        data = _load()
+        bucket = _bucket(data, company, month)
+        if bucket['runs'] + 1 > Config.FREE_RUNS_PER_MONTH:
+            raise _cap('runs')
+        bucket['runs'] += 1
+        _save(data)
+        if ProjectManager.update_project(project_id, lambda p: setattr(p, 'run_stages', [stage])) is None:
+            bucket['runs'] -= 1
+            _save(data)
+            raise ValueError(f'Project not found: {project_id}')
+        return Charge(company, project_id, stage, True, month)
+
+
+def refund(charge: Charge) -> None:
+    """Undo a charge. Safe to call more than once: only the first call acts."""
+    with ProjectManager.locked():
+        if charge._refunded[0]:
+            return
+        charge._refunded[0] = True
+        if charge.new_run:
+            data = _load()
+            bucket = data.get(charge.company, {}).get(charge.month or month_key())
+            if bucket:
+                bucket['runs'] = max(0, int(bucket.get('runs', 0)) - 1)
+                _save(data)
+            ProjectManager.update_project(charge.project_id, lambda p: setattr(p, 'run_stages', []))
+        else:
+            def drop(p):
+                p.run_stages = [s for s in p.run_stages if s != charge.stage]
+            ProjectManager.update_project(charge.project_id, drop)
+
+
+def charge_questions(company: str, n: int) -> int:
+    with ProjectManager.locked():
+        data = _load()
+        bucket = _bucket(data, company, month_key())
+        if bucket['questions'] + n > Config.FREE_QUESTIONS_PER_MONTH:
+            raise _cap('questions')
+        bucket['questions'] += n
+        _save(data)
+    return n
+
+
+def refund_questions(company: str, n: int) -> None:
+    with ProjectManager.locked():
+        data = _load()
+        bucket = data.get(company, {}).get(month_key())
+        if bucket:
+            bucket['questions'] = max(0, int(bucket.get('questions', 0)) - n)
+            _save(data)
+
+
+def allow_ontology(company: str) -> None:
+    """Sliding one-hour window of ``Config.ONTOLOGY_PER_HOUR`` calls per company."""
+    now = _now().timestamp()
+    with _ontology_lock:
+        calls = _ontology.setdefault(company, deque())
+        while calls and calls[0] <= now - _ONTOLOGY_WINDOW_SECONDS:
+            calls.popleft()
+        if len(calls) >= Config.ONTOLOGY_PER_HOUR:
+            raise CapReached('ontology', None, 'Too many requests. Please try again later.')
+        calls.append(now)
+
+
+def forget(company: str) -> None:
+    with ProjectManager.locked():
+        data = _load()
+        if data.pop(company, None) is not None:
+            _save(data)
+    with _ontology_lock:
+        _ontology.pop(company, None)

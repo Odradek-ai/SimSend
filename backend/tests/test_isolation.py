@@ -21,6 +21,7 @@ NO_ID_ROUTES = {
     '/api/graph/ontology/generate', '/api/graph/project/list', '/api/graph/tasks',
     '/api/simulation/list', '/api/simulation/history', '/api/report/list',
     '/api/simulation/script/<script_name>/download',
+    '/api/usage',
     # Removed in a later task.
     '/api/signup', '/api/signup/list', '/api/site-config',
 }
