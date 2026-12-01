@@ -151,41 +151,50 @@ class SimulationIPCClient:
 
         logger.info(f"Sent IPC command: {command_type.value}, command_id={command_id}")
 
-        # Wait for response
-        response_file = os.path.join(self.responses_dir, f"{command_id}.json")
-        start_time = time.time()
-
-        while time.time() - start_time < timeout:
-            if os.path.exists(response_file):
-                try:
-                    with open(response_file, 'r', encoding='utf-8') as f:
-                        response_data = json.load(f)
-                    response = IPCResponse.from_dict(response_data)
-
-                    # Clean up command and response files
-                    try:
-                        os.remove(command_file)
-                        os.remove(response_file)
-                    except OSError:
-                        pass
-
-                    logger.info(f"Received IPC response: command_id={command_id}, status={response.status.value}")
-                    return response
-                except (json.JSONDecodeError, KeyError) as e:
-                    logger.warning(f"Failed to parse response: {e}")
-
-            time.sleep(poll_interval)
-
-        # Timeout
-        logger.error(f"Timed out waiting for IPC response: command_id={command_id}")
-
-        # Clean up command file
+        # From here on the environment may pick the command up and run it, so
+        # every error raised says so (``command_sent``): callers must not treat
+        # the work as undone.
         try:
-            os.remove(command_file)
-        except OSError:
-            pass
+            response_file = os.path.join(self.responses_dir, f"{command_id}.json")
+            start_time = time.time()
 
-        raise TimeoutError(f"Timed out waiting for command response ({timeout}s)")
+            while time.time() - start_time < timeout:
+                if os.path.exists(response_file):
+                    try:
+                        with open(response_file, 'r', encoding='utf-8') as f:
+                            response_data = json.load(f)
+                        response = IPCResponse.from_dict(response_data)
+
+                        # Clean up command and response files
+                        try:
+                            os.remove(command_file)
+                            os.remove(response_file)
+                        except OSError:
+                            pass
+
+                        logger.info(f"Received IPC response: command_id={command_id}, status={response.status.value}")
+                        return response
+                    except (json.JSONDecodeError, KeyError) as e:
+                        logger.warning(f"Failed to parse response: {e}")
+
+                time.sleep(poll_interval)
+
+            # Timeout
+            logger.error(f"Timed out waiting for IPC response: command_id={command_id}")
+
+            # Clean up command file
+            try:
+                os.remove(command_file)
+            except OSError:
+                pass
+
+            raise TimeoutError(f"Timed out waiting for command response ({timeout}s)")
+        except BaseException as exc:
+            try:
+                exc.command_sent = True
+            except Exception:
+                pass
+            raise
 
     def send_interview(
         self,

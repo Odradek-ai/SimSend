@@ -357,7 +357,7 @@ def test_untrusted_start_is_not_clamped_or_charged(client, world, runner):
 
 def test_interview_env_not_running_refunds(trusted, client, world, interviews, monkeypatch):
     for m in interviews.values():
-        m.return_value = {'success': False, 'error': 'environment not running'}
+        m.return_value = {'success': False, 'error': 'No simulation environment available'}
     h = as_company('co_a')
     sim = world['simulation_id']
     from app.services.simulation_manager import SimulationManager
@@ -430,3 +430,76 @@ def test_prepare_with_no_entities_refunds(trusted, client, world, monkeypatch):
     body = {'simulation_id': world['simulation_id']}
     client.post('/api/simulation/prepare', json=body, headers=as_company('co_a'))
     assert used()['runs']['used'] == 0
+
+
+# ---- Questions are given back only when the command never reached the environment ----
+
+@pytest.fixture
+def live_env(world, data_dirs):
+    """The simulation's environment says it is alive, but nothing answers commands."""
+    import json
+    sim_dir = data_dirs['simulations'] / world['simulation_id']
+    sim_dir.mkdir(exist_ok=True)
+    (sim_dir / 'env_status.json').write_text(json.dumps({'status': 'alive'}))
+    (sim_dir / 'simulation_config.json').write_text(
+        json.dumps({'agent_configs': [{'agent_id': i} for i in range(3)]}))
+    return sim_dir
+
+
+def _interview_calls(world):
+    sim = world['simulation_id']
+    return [
+        ('/api/simulation/interview', {'simulation_id': sim, 'agent_id': 0, 'prompt': 'hi'}, 1),
+        ('/api/simulation/interview/batch', {'simulation_id': sim, 'interviews': [
+            {'agent_id': 0, 'prompt': 'a'}, {'agent_id': 1, 'prompt': 'b'}]}, 2),
+        ('/api/simulation/interview/all', {'simulation_id': sim, 'prompt': 'hi'}, 3),
+    ]
+
+
+def test_interview_timeout_after_sending_keeps_the_questions(trusted, client, world, live_env):
+    # The command file is written; the environment would still run it and store
+    # the answer, so a short client timeout must not make the questions free.
+    total = 0
+    for path, body, n in _interview_calls(world):
+        r = client.post(path, json={**body, 'timeout': 1}, headers=as_company('co_a'))
+        assert r.status_code == 504, (path, r.get_json())
+        total += n
+        assert used()['questions']['used'] == total, path
+    assert list((live_env / 'ipc_commands').iterdir()) == []
+
+
+def test_interview_env_gone_before_sending_refunds(trusted, client, world, live_env, monkeypatch):
+    from app.services.simulation_runner import SimulationRunner
+    # The view's own check passes, then the environment closes before the send.
+    monkeypatch.setattr(SimulationRunner, 'check_env_alive', classmethod(lambda cls, sid: True))
+    (live_env / 'env_status.json').write_text('{"status": "stopped"}')
+    for path, body, _ in _interview_calls(world):
+        r = client.post(path, json=body, headers=as_company('co_a'))
+        assert r.status_code == 400, path
+        assert used()['questions']['used'] == 0, path
+    assert not (live_env / 'ipc_commands').exists() or list((live_env / 'ipc_commands').iterdir()) == []
+
+
+def test_interview_failed_result_keeps_questions_unless_nothing_ran(trusted, client, world, interviews,
+                                                                    monkeypatch):
+    from app.services.simulation_manager import SimulationManager
+    monkeypatch.setattr(SimulationManager, 'get_simulation_config',
+                        lambda self, sid: {'agent_configs': [{}] * 3})
+    h = as_company('co_a')
+    total = 0
+    for path, body, n in _interview_calls(world):
+        # The environment tried and got no answer: the model may have been called.
+        for m in interviews.values():
+            m.return_value = {'success': False, 'error': 'No successful interviews'}
+        client.post(path, json=body, headers=h)
+        total += n
+        assert used()['questions']['used'] == total, path
+        # The environment had nothing to run the interview on.
+        for m in interviews.values():
+            m.return_value = {'success': False, 'error': 'No simulation environment available'}
+        client.post(path, json=body, headers=h)
+        assert used()['questions']['used'] == total, path
+        for m in interviews.values():
+            m.return_value = {'success': False, 'error': 'reddit platform not available'}
+        client.post(path, json=body, headers=h)
+        assert used()['questions']['used'] == total, path
