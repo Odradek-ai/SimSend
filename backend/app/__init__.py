@@ -75,6 +75,10 @@ def create_app(config_class=Config):
     from .utils.auth import require_admin_for_protected, require_client_header
     app.before_request(require_client_header)
 
+    # Who is calling (only when the proxy's identity headers are trusted).
+    from .utils.identity import resolve_identity
+    app.before_request(resolve_identity)
+
     # Optional admin gate for the full-power API (inert unless ADMIN_API_KEY set).
     app.before_request(require_admin_for_protected)
 
