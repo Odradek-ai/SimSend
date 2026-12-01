@@ -16,17 +16,21 @@ from ..services import usage
 from .identity import current_company, user_scoped
 
 
-def charge_stage(project_id: Optional[str], stage: str) -> Optional[usage.Charge]:
-    """Charge ``stage`` of ``project_id``'s run to the caller's company."""
+def charge_stage(project_id: Optional[str], stage: str, owner: Optional[tuple] = None,
+                 forgive: Optional[tuple] = None) -> Optional[usage.Charge]:
+    """Charge ``stage`` of ``project_id``'s run to the caller's company.
+
+    ``owner`` and ``forgive`` are for ``simulate``; see ``usage.charge_stage``.
+    """
     if not user_scoped() or not project_id:
         return None
-    return usage.charge_stage(current_company(), project_id, stage)
+    return usage.charge_stage(current_company(), project_id, stage, owner=owner, forgive=forgive)
 
 
-def check_stage(project_id: Optional[str], stage: str) -> None:
+def check_stage(project_id: Optional[str], stage: str, forgive: Optional[tuple] = None) -> None:
     """Raise CapReached if charging ``stage`` would; nothing is changed."""
     if user_scoped() and project_id:
-        usage.check_stage(current_company(), project_id, stage)
+        usage.check_stage(current_company(), project_id, stage, forgive=forgive)
 
 
 def refund(charge: Optional[usage.Charge]) -> None:
@@ -40,23 +44,22 @@ def remember_charge(task_id: str, charge: Optional[usage.Charge]) -> None:
         usage.remember_charge(task_id, charge)
 
 
-def forgive_failed_simulation(simulation_id: str, project_id: Optional[str]) -> None:
-    """If the simulation's last run failed, its ``simulate`` stage is unused.
+def failed_attempt(simulation_id: str) -> Optional[tuple]:
+    """``(simulation_id, attempt)`` when the simulation's last run FAILED, else None.
 
-    A run the runner still calls starting, running or paused while this
-    backend has no process for it (a restart) counts as failed too.
+    It is only a candidate: ``usage`` forgives it once, and only if that
+    attempt is the start that used the run's ``simulate``. Nothing changes
+    here. (After a restart, ``get_run_state`` reports an interrupted run as
+    FAILED; a run that is only starting, running or paused is never a candidate.)
     """
-    if not user_scoped() or not project_id:
-        return
+    if not user_scoped():
+        return None
     from ..services.simulation_runner import RunnerStatus, SimulationRunner
     run_state = SimulationRunner.get_run_state(simulation_id)
-    if run_state is None:
-        return
-    status = run_state.runner_status
-    in_progress = (RunnerStatus.STARTING, RunnerStatus.RUNNING, RunnerStatus.PAUSED)
-    if status == RunnerStatus.FAILED or (
-            status in in_progress and SimulationRunner._live_process(simulation_id) is None):
-        usage.release_stage(current_company(), project_id, 'simulate')
+    if run_state is None or run_state.runner_status != RunnerStatus.FAILED:
+        return None
+    attempt = getattr(run_state, 'attempt', None)
+    return (simulation_id, attempt) if isinstance(attempt, str) and attempt else None
 
 
 class _Questions:

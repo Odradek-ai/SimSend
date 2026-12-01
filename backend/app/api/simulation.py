@@ -6,6 +6,7 @@ Step2: Zep entity reading & filtering, OASIS simulation preparation & execution 
 import os
 import json
 import threading
+import uuid
 from datetime import datetime
 from flask import request, jsonify, send_file
 
@@ -1578,11 +1579,11 @@ def start_simulation():
         # Limits for signed-in users, decided before anything is stopped, wiped
         # or rewritten: a refusal must leave the simulation as it was. The
         # simulation being restarted doesn't count as another running one.
-        # A run that failed on our side doesn't use up `simulate`: the retry is
-        # part of the same run.
-        caps.forgive_failed_simulation(simulation_id, state.project_id)
+        # A run that failed on our side can be retried once in the same run:
+        # the pre-check allows for that, and the charge below applies it.
+        forgive = caps.failed_attempt(simulation_id)
         # The runs limit first: a company that used its run sees that notice.
-        caps.check_stage(state.project_id, 'simulate')
+        caps.check_stage(state.project_id, 'simulate', forgive=forgive)
         caps.ensure_none_running(exclude=simulation_id)
 
         force_restarted = False
@@ -1650,8 +1651,12 @@ def start_simulation():
             
             logger.info(f"Graph memory update enabled: simulation_id={simulation_id}, graph_id={graph_id}")
         
-        # The run is counted just before the runner is called.
-        charge = caps.charge_stage(state.project_id, 'simulate')
+        # The run is counted (or a failed one forgiven) after every check that
+        # can refuse the start, just before the runner is called. A refusal by
+        # the runner gives back exactly what the charge changed.
+        attempt = uuid.uuid4().hex
+        charge = caps.charge_stage(state.project_id, 'simulate',
+                                   owner=(simulation_id, attempt), forgive=forgive)
         try:
             run_state = SimulationRunner.start_simulation(
                 simulation_id=simulation_id,
@@ -1659,7 +1664,8 @@ def start_simulation():
                 max_rounds=max_rounds,
                 enable_graph_memory_update=enable_graph_memory_update,
                 graph_id=graph_id,
-                agent_memory=agent_memory
+                agent_memory=agent_memory,
+                attempt=attempt,
             )
         except BaseException:
             caps.refund(charge)

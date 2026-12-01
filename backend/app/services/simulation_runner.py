@@ -145,6 +145,10 @@ class SimulationRunState:
 
     # Process ID (for stopping)
     process_pid: Optional[int] = None
+
+    # Id of the /start request that began this run; usage ties the run's
+    # charge to it (see services/usage.py).
+    attempt: Optional[str] = None
     
     def add_action(self, action: AgentAction):
         """Add action to the recent actions list"""
@@ -186,6 +190,7 @@ class SimulationRunState:
             "completed_at": self.completed_at,
             "error": self.error,
             "process_pid": self.process_pid,
+            "attempt": self.attempt,
         }
     
     def to_detail_dict(self) -> Dict[str, Any]:
@@ -287,6 +292,7 @@ class SimulationRunner:
                 completed_at=data.get("completed_at"),
                 error=data.get("error"),
                 process_pid=data.get("process_pid"),
+                attempt=data.get("attempt"),
             )
             
             # Load recent actions
@@ -512,7 +518,8 @@ class SimulationRunner:
         max_rounds: int = None,  # Max simulation rounds (optional, to truncate overly long simulations)
         enable_graph_memory_update: bool = False,  # Whether to update activities to Zep graph
         graph_id: str = None,  # Zep graph ID (required when graph update is enabled)
-        agent_memory: str = None  # light / medium / heavy (optional)
+        agent_memory: str = None,  # light / medium / heavy (optional)
+        attempt: Optional[str] = None,  # id of this start, kept in the run state
     ) -> SimulationRunState:
         """
         Start simulation
@@ -525,6 +532,7 @@ class SimulationRunner:
             graph_id: Zep graph ID (required when graph update is enabled)
             agent_memory: How much history each agent keeps (light/medium/heavy);
                 when omitted the script uses SWARM_CONTEXT_TOKEN_LIMIT or medium
+            attempt: Id of this start request, saved as the run state's ``attempt``
 
         Returns:
             SimulationRunState
@@ -587,6 +595,7 @@ class SimulationRunner:
                 total_rounds=total_rounds,
                 total_simulation_hours=total_hours,
                 started_at=datetime.now().isoformat(),
+                attempt=attempt,
             )
             cls._save_run_state(state)
 

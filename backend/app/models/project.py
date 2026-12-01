@@ -62,6 +62,11 @@ class Project:
     # stages the current run has already used.
     company_id: Optional[str] = None
     run_stages: List[str] = field(default_factory=list)
+    # The start that used the current run's `simulate` stage
+    # ({"simulation_id", "attempt"}), and the last attempt whose failure was
+    # forgiven. See services/usage.py.
+    simulate_owner: Optional[Dict[str, str]] = None
+    simulate_forgiven: Optional[str] = None
     # Zep graphs this project used before (replaced by a rebuild or cleared by
     # a reset), so deleting the company can delete them too.
     previous_graph_ids: List[str] = field(default_factory=list)
@@ -92,6 +97,8 @@ class Project:
             "error": self.error,
             "company_id": self.company_id,
             "run_stages": self.run_stages,
+            "simulate_owner": self.simulate_owner,
+            "simulate_forgiven": self.simulate_forgiven,
             "previous_graph_ids": self.previous_graph_ids,
         }
 
@@ -120,6 +127,8 @@ class Project:
             error=data.get('error'),
             company_id=data.get('company_id'),
             run_stages=list(data.get('run_stages') or []),
+            simulate_owner=data.get('simulate_owner'),
+            simulate_forgiven=data.get('simulate_forgiven'),
             previous_graph_ids=list(data.get('previous_graph_ids') or []),
         )
 
