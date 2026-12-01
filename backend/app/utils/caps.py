@@ -34,6 +34,31 @@ def refund(charge: Optional[usage.Charge]) -> None:
         usage.refund(charge)
 
 
+def remember_charge(task_id: str, charge: Optional[usage.Charge]) -> None:
+    """Keep ``charge`` on the job's task so a restart mid-job gives it back."""
+    if charge is not None:
+        usage.remember_charge(task_id, charge)
+
+
+def forgive_failed_simulation(simulation_id: str, project_id: Optional[str]) -> None:
+    """If the simulation's last run failed, its ``simulate`` stage is unused.
+
+    A run the runner still calls starting, running or paused while this
+    backend has no process for it (a restart) counts as failed too.
+    """
+    if not user_scoped() or not project_id:
+        return
+    from ..services.simulation_runner import RunnerStatus, SimulationRunner
+    run_state = SimulationRunner.get_run_state(simulation_id)
+    if run_state is None:
+        return
+    status = run_state.runner_status
+    in_progress = (RunnerStatus.STARTING, RunnerStatus.RUNNING, RunnerStatus.PAUSED)
+    if status == RunnerStatus.FAILED or (
+            status in in_progress and SimulationRunner._live_process(simulation_id) is None):
+        usage.release_stage(current_company(), project_id, 'simulate')
+
+
 class _Questions:
     """Handle for questions charged by ``questions``; ``refund`` is idempotent."""
 

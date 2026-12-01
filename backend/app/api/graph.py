@@ -438,6 +438,7 @@ def build_graph():
                     "graph_build",
                     metadata={"description": f"Build graph: {graph_name}", "project_id": project_id}
                 )
+                caps.remember_charge(task_id, charge)
                 logger.info(f"Created graph build task: task_id={task_id}, project_id={project_id}")
 
                 # A new task id supersedes any build still running for this project
@@ -467,9 +468,10 @@ def build_graph():
             builder = None
 
             def abandon(reason):
+                # Superseding a build (reset, rebuild, delete) is the user's
+                # choice, so the run stays used; only our failures give it back.
                 build_logger.info(f"[{task_id}] {reason}; stopping")
                 task_manager.fail_task(task_id, reason)
-                caps.refund(charge)
                 # Best effort: don't leave an orphaned Zep graph behind.
                 if builder and graph_id:
                     try:

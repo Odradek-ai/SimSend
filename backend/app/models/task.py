@@ -253,6 +253,15 @@ class TaskManager:
             if significant or time.monotonic() - last >= _PERSIST_INTERVAL_SECONDS:
                 self._persist(task)
 
+    def set_metadata(self, task_id: str, key: str, value) -> None:
+        """Set one metadata entry and persist it immediately."""
+        with self._task_lock:
+            task = self._tasks.get(task_id)
+            if not task:
+                return
+            task.metadata[key] = value
+            self._persist(task)
+
     def complete_task(self, task_id: str, result: Dict):
         """Mark task as completed"""
         self.update_task(

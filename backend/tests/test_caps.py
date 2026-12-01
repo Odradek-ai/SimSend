@@ -503,3 +503,139 @@ def test_interview_failed_result_keeps_questions_unless_nothing_ran(trusted, cli
             m.return_value = {'success': False, 'error': 'reddit platform not available'}
         client.post(path, json=body, headers=h)
         assert used()['questions']['used'] == total, path
+
+
+# ---- Superseding a build is the user's choice; our failures give the run back ----
+
+def test_reset_mid_build_keeps_the_run(trusted, client, world, builder):
+    pid = ready_project()
+
+    def reset_mid_build(*a, **k):
+        assert client.post(f'/api/graph/project/{pid}/reset', headers=as_company('co_a')).status_code == 200
+        return True
+    builder.wait_for_episodes.side_effect = reset_mid_build
+    build(client, pid)
+    assert builder.add_text_batches.called
+    assert used()['runs']['used'] == 1
+
+
+def _set_run_status(monkeypatch, status):
+    from app.services.simulation_runner import SimulationRunner
+    monkeypatch.setattr(SimulationRunner, 'get_run_state',
+                        classmethod(lambda cls, sid: MagicMock(runner_status=status)))
+
+
+def _make_running(world, monkeypatch):
+    from app.services.simulation_manager import SimulationManager, SimulationStatus
+    from app.services.simulation_runner import SimulationRunner
+    m = SimulationManager()
+    st = m.get_simulation(world['simulation_id'])
+    st.status = SimulationStatus.RUNNING
+    m.save_simulation_state(st)
+    monkeypatch.setattr('app.api.simulation._check_simulation_prepared', lambda sid: (True, {}))
+    monkeypatch.setattr(SimulationRunner, 'stop_simulation', classmethod(lambda cls, *a, **k: None))
+    monkeypatch.setattr(SimulationRunner, 'cleanup_simulation_logs',
+                        classmethod(lambda cls, *a, **k: {'success': True}))
+
+
+@pytest.mark.parametrize('stages', [['simulate'], ['graph', 'prepare', 'simulate']])
+def test_retry_after_failed_simulation_is_free(trusted, client, world, runner, monkeypatch, stages):
+    from app.models.project import ProjectManager
+    from app.services.simulation_runner import RunnerStatus
+    usage.charge_stage('co_a', world['project_id'], stages[0])
+    ProjectManager.update_project(world['project_id'], lambda p: setattr(p, 'run_stages', list(stages)))
+    assert used()['runs']['used'] == 1
+    _make_running(world, monkeypatch)
+    _set_run_status(monkeypatch, RunnerStatus.FAILED)
+    r = start_sim(client, world)
+    assert r.status_code == 200, r.get_json()
+    assert used()['runs']['used'] == 1
+    assert 'simulate' in ProjectManager.get_project(world['project_id']).run_stages
+
+
+def test_retry_after_finished_simulation_is_a_new_run(trusted, client, world, runner, monkeypatch):
+    from app.models.project import ProjectManager
+    from app.services.simulation_runner import RunnerStatus
+    usage.charge_stage('co_a', world['project_id'], 'simulate')
+    _make_running(world, monkeypatch)
+    for status in (RunnerStatus.COMPLETED, RunnerStatus.STOPPED):
+        _set_run_status(monkeypatch, status)
+        r = start_sim(client, world, force=True)
+        assert r.status_code == 429 and r.get_json()['cap'] == 'runs'
+    assert ProjectManager.get_project(world['project_id']).run_stages == ['simulate']
+
+
+def test_running_status_without_a_process_counts_as_failed(trusted, client, world, runner, monkeypatch):
+    from app.services.simulation_runner import RunnerStatus
+    usage.charge_stage('co_a', world['project_id'], 'simulate')
+    _make_running(world, monkeypatch)
+    _set_run_status(monkeypatch, RunnerStatus.RUNNING)  # no process in this backend
+    r = start_sim(client, world, force=True)
+    assert r.status_code == 200, r.get_json()
+    assert used()['runs']['used'] == 1
+
+
+def _interrupted_task(data_dirs, project_id, stage='graph'):
+    """Charge a run and leave behind a task file a restart finds 'processing'."""
+    import json
+    from datetime import datetime
+    charge = usage.charge_stage('co_a', project_id, stage)
+    now = datetime.now().isoformat()
+    (data_dirs['tasks'] / 'job1.json').write_text(json.dumps({
+        'task_id': 'job1', 'task_type': 'graph_build', 'status': 'processing',
+        'created_at': now, 'updated_at': now,
+        'metadata': {'company_id': 'co_a', 'project_id': project_id,
+                     'charge': {'company': 'co_a', 'project_id': project_id, 'stage': stage,
+                                'new_run': charge.new_run, 'month': charge.month}},
+    }))
+
+
+def test_restart_refunds_an_interrupted_jobs_charge_once(data_dirs, make_app, monkeypatch):
+    from app.models.task import TaskManager
+    pid = ready_project()
+    _interrupted_task(data_dirs, pid)
+    assert used()['runs']['used'] == 1
+
+    make_app()
+    assert used()['runs']['used'] == 0
+    task = TaskManager().get_task('job1')
+    assert task.status.value == 'failed'
+    assert task.metadata['charge']['refunded'] is True
+
+    # The free run is used again elsewhere; a second restart must not give it back.
+    usage.charge_stage('co_a', ready_project('other'), 'graph')
+    monkeypatch.setattr(TaskManager, '_instance', None)
+    make_app()
+    assert used()['runs']['used'] == 1
+
+
+def test_build_persists_its_charge_on_the_task(trusted, client, world, builder):
+    from app.models.task import TaskManager
+    pid = ready_project()
+    task_id = build(client, pid).get_json()['data']['task_id']
+    record = TaskManager().get_task(task_id).metadata['charge']
+    assert record == {'company': 'co_a', 'project_id': pid, 'stage': 'graph',
+                      'new_run': True, 'month': usage.month_key()}
+
+
+def test_untrusted_build_persists_no_charge(client, world, builder):
+    from app.models.task import TaskManager
+    pid = ready_project()
+    task_id = build(client, pid).get_json()['data']['task_id']
+    assert 'charge' not in TaskManager().get_task(task_id).metadata
+
+
+def test_failed_report_marks_its_persisted_charge_refunded(trusted, client, world, monkeypatch):
+    from app.models.project import ProjectManager
+    from app.models.task import TaskManager
+    pr = ProjectManager.get_project(world['project_id'])
+    pr.simulation_requirement = 'req'
+    ProjectManager.save_project(pr)
+    agent = MagicMock()
+    agent.generate_report.side_effect = RuntimeError('model down')
+    monkeypatch.setattr('app.api.report.ReportAgent', lambda **kw: agent)
+    r = client.post('/api/report/generate', json={'simulation_id': world['simulation_id'],
+                                                  'force_regenerate': True}, headers=as_company('co_a'))
+    record = TaskManager().get_task(r.get_json()['data']['task_id']).metadata['charge']
+    assert record['stage'] == 'report' and record['refunded'] is True
+    assert used()['runs']['used'] == 0

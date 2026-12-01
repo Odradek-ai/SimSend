@@ -53,6 +53,17 @@ class Charge:
     # Month the run was counted in, and a one-shot flag so refund() is safe to repeat.
     month: Optional[str] = None
     _refunded: list = field(default_factory=lambda: [False], repr=False, compare=False)
+    # Task whose metadata holds this charge (see remember_charge).
+    _task: list = field(default_factory=lambda: [None], repr=False, compare=False)
+
+    def record(self) -> dict:
+        return {'company': self.company, 'project_id': self.project_id, 'stage': self.stage,
+                'new_run': self.new_run, 'month': self.month}
+
+    @classmethod
+    def from_record(cls, record: dict) -> 'Charge':
+        return cls(record['company'], record['project_id'], record['stage'],
+                   bool(record.get('new_run')), record.get('month'))
 
 
 def month_key(now: Optional[datetime] = None) -> str:
@@ -173,18 +184,84 @@ def refund(charge: Charge) -> None:
     with ProjectManager.locked():
         if charge._refunded[0]:
             return
-        charge._refunded[0] = True
-        if charge.new_run:
-            data = _load()
-            bucket = data.get(charge.company, {}).get(charge.month or month_key())
-            if bucket:
-                bucket['runs'] = max(0, int(bucket.get('runs', 0)) - 1)
-                _save(data)
-            ProjectManager.update_project(charge.project_id, lambda p: setattr(p, 'run_stages', []))
+        _undo(charge)
+    if charge._task[0]:
+        _mark_refunded(charge._task[0])
+
+
+def _undo(charge: Charge) -> None:
+    """Give back ``charge``. Caller holds the lock."""
+    charge._refunded[0] = True
+    if charge.new_run:
+        data = _load()
+        bucket = data.get(charge.company, {}).get(charge.month or month_key())
+        if bucket:
+            bucket['runs'] = max(0, int(bucket.get('runs', 0)) - 1)
+            _save(data)
+        ProjectManager.update_project(charge.project_id, lambda p: setattr(p, 'run_stages', []))
+    else:
+        def drop(p):
+            p.run_stages = [s for s in p.run_stages if s != charge.stage]
+        ProjectManager.update_project(charge.project_id, drop)
+
+
+def release_stage(company: str, project_id: str, stage: str) -> None:
+    """Treat ``stage`` as unused in the project's current run.
+
+    For a stage whose work failed on our side after the request that charged it
+    returned. When the run consists of that stage alone, the run itself is
+    given back, so the retry starts it again at no extra cost.
+    """
+    with ProjectManager.locked():
+        project = ProjectManager.get_project(project_id)
+        if project is None or stage not in (project.run_stages or []):
+            return
+        if list(project.run_stages) == [stage]:
+            _undo(Charge(company, project_id, stage, True, month_key()))
         else:
-            def drop(p):
-                p.run_stages = [s for s in p.run_stages if s != charge.stage]
-            ProjectManager.update_project(charge.project_id, drop)
+            _undo(Charge(company, project_id, stage, False))
+
+
+def remember_charge(task_id: str, charge: Charge) -> None:
+    """Store ``charge`` on its job's task, so a restart that interrupts the job
+    can give it back (``refund_interrupted_jobs``)."""
+    from ..models.task import TaskManager
+    charge._task[0] = task_id
+    TaskManager().set_metadata(task_id, 'charge', charge.record())
+
+
+def _mark_refunded(task_id: str) -> None:
+    from ..models.task import TaskManager
+    tasks = TaskManager()
+    task = tasks.get_task(task_id)
+    record = (task.metadata.get('charge') if task else None)
+    if isinstance(record, dict):
+        tasks.set_metadata(task_id, 'charge', {**record, 'refunded': True})
+
+
+def refund_interrupted_jobs() -> int:
+    """Give back the charges of jobs a server restart interrupted, once each.
+
+    Runs at start-up, after ``TaskManager`` marked those tasks failed. Each
+    refunded charge is marked in its task, so a later restart skips it.
+    """
+    from ..models.task import INTERRUPTED_MESSAGE, TaskManager
+    tasks = TaskManager()
+    refunded = 0
+    for task in tasks.list_tasks():
+        record = (task.get('metadata') or {}).get('charge')
+        if not isinstance(record, dict) or record.get('refunded'):
+            continue
+        if task.get('status') != 'failed' or task.get('error') != INTERRUPTED_MESSAGE:
+            continue
+        try:
+            charge = Charge.from_record(record)
+        except (KeyError, TypeError):
+            continue
+        charge._task[0] = task['task_id']
+        refund(charge)
+        refunded += 1
+    return refunded
 
 
 def charge_questions(company: str, n: int) -> int:

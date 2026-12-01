@@ -151,10 +151,13 @@ def generate_report():
 
         # A new generation will run: count it. If the limit is reached, release
         # the task so a later request isn't blocked by it.
+        charge = None
         try:
             charge = caps.charge_stage(state.project_id, 'report')
+            caps.remember_charge(task_id, charge)
         except BaseException:
             task_manager.fail_task(task_id, "Failed to start report generation")
+            caps.refund(charge)
             raise
 
         # Define background task
