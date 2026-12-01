@@ -10,8 +10,10 @@ services:
       FLASK_HOST: 0.0.0.0
       FLASK_PORT: 5001
     ports:
-      # Bound to loopback by default: the API has no user accounts, so only
-      # expose it more widely behind a reverse proxy and with ADMIN_API_KEY set.
+      # Bound to loopback by default. SimSend sits behind the platform's nginx,
+      # which signs users in; it trusts the X-SimSend-User / X-SimSend-Company
+      # headers only with SIMSEND_TRUST_PROXY_IDENTITY=on. Never publish this
+      # port to the internet directly.
       - "${BIND_ADDRESS:-127.0.0.1}:${FLASK_PORT:-5001}:5001"
     restart: unless-stopped
     volumes:

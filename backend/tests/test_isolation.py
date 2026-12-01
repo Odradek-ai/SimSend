@@ -22,8 +22,6 @@ NO_ID_ROUTES = {
     '/api/simulation/list', '/api/simulation/history', '/api/report/list',
     '/api/simulation/script/<script_name>/download',
     '/api/usage',
-    # Removed in a later task.
-    '/api/signup', '/api/signup/list', '/api/site-config',
 }
 
 ID_ARGS = {'project_id', 'simulation_id', 'report_id', 'graph_id', 'task_id'}

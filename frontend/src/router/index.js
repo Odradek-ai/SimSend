@@ -1,6 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import Home from '../views/Home.vue'
-import Landing from '../views/Landing.vue'
 import Process from '../views/MainView.vue'
 import SimulationView from '../views/SimulationView.vue'
 import SimulationRunView from '../views/SimulationRunView.vue'
@@ -10,17 +9,11 @@ import InteractionView from '../views/InteractionView.vue'
 const routes = [
   {
     path: '/',
-    name: 'Landing',
-    component: Landing
-  },
-  // Earlier landing page addresses, kept working for links already shared.
-  { path: '/welcome', redirect: '/' },
-  { path: '/marketing', redirect: '/' },
-  {
-    path: '/studio',
     name: 'Home',
     component: Home
   },
+  // The studio used to live at /studio.
+  { path: '/studio', redirect: '/' },
   {
     path: '/process/:projectId',
     name: 'Process',
@@ -54,7 +47,7 @@ const routes = [
 ]
 
 const router = createRouter({
-  history: createWebHistory(),
+  history: createWebHistory(import.meta.env.BASE_URL),
   routes
 })
 

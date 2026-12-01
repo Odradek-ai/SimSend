@@ -124,12 +124,10 @@ def create_app(config_class=Config):
         return error_response(exc, "Request failed")
     
     # Register blueprints
-    from .api import graph_bp, simulation_bp, report_bp, signup_bp, site_bp, usage_bp, internal_bp
+    from .api import graph_bp, simulation_bp, report_bp, usage_bp, internal_bp
     app.register_blueprint(graph_bp, url_prefix='/api/graph')
     app.register_blueprint(simulation_bp, url_prefix='/api/simulation')
     app.register_blueprint(report_bp, url_prefix='/api/report')
-    app.register_blueprint(signup_bp, url_prefix='/api/signup')
-    app.register_blueprint(site_bp, url_prefix='/api')
     app.register_blueprint(usage_bp, url_prefix='/api')
     app.register_blueprint(internal_bp, url_prefix='/internal')
     
