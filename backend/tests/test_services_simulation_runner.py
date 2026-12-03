@@ -116,6 +116,30 @@ def test_start_uses_parallel_script_with_platform_flag(runner, monkeypatch):
     cls._stdout_files.pop(sim_id).close()
 
 
+def test_start_points_oasis_fallback_db_into_the_simulation_folder(runner, monkeypatch):
+    """OASIS looks up follower counts through get_db_path(), which ignores the platform's own
+    database and, unless OASIS_DB_PATH is set, creates a folder inside its installed package.
+    In the Docker image the package is read-only for the app user, so a run crashed with
+    PermissionError mid-simulation. The runner must hand the child a path it can write."""
+    cls, sims = runner
+    sim_id, sim_dir = _make_sim(sims)
+    captured = {}
+
+    def fake_popen(cmd, **kwargs):
+        captured["env"] = kwargs.get("env")
+        return _FakeProcess()
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(cls, "_monitor_simulation", classmethod(lambda c, *a, **k: None))
+    monkeypatch.delenv("OASIS_DB_PATH", raising=False)
+
+    cls.start_simulation(sim_id)
+    db_path = captured["env"]["OASIS_DB_PATH"]
+    assert os.path.dirname(db_path) == str(sim_dir)
+    assert not db_path.endswith(("twitter_simulation.db", "reddit_simulation.db"))
+    cls._stdout_files.pop(sim_id).close()
+
+
 def test_concurrency_limit(runner, monkeypatch):
     cls, sims = runner
     sim_id, _ = _make_sim(sims)

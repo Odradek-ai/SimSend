@@ -643,6 +643,11 @@ class SimulationRunner:
             env = os.environ.copy()
             env['PYTHONUTF8'] = '1'
             env['PYTHONIOENCODING'] = 'utf-8'
+            # OASIS reads follower counts through get_db_path(), which ignores the platform's
+            # database and otherwise creates a folder inside its own installed package. That
+            # package is read-only in the Docker image, so point it at a file the run owns.
+            # The counts it reads stay 0, as they always have.
+            env['OASIS_DB_PATH'] = os.path.join(sim_dir, 'oasis_fallback.db')
             
             # start_new_session=True gives the child its own process group so the
             # whole tree can be terminated with os.killpg on Unix.
