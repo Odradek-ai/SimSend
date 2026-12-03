@@ -15,6 +15,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.9.26 /uv /uvx /bin/
 ENV PYTHONUNBUFFERED=1 \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
+    UV_NO_CACHE=1 \
     PATH="/app/backend/.venv/bin:$PATH" \
     FLASK_HOST=0.0.0.0 \
     FLASK_PORT=5001 \
