@@ -30,9 +30,11 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY backend/ ./
 COPY --from=frontend /app/frontend/dist /app/frontend/dist
 
+# /home/app/.cache: a named volume mounted there keeps the downloaded model across rebuilds, and Docker would
+# create a missing mount folder as root.
 RUN useradd --create-home --uid 1000 app \
-  && mkdir -p uploads logs \
-  && chown -R app:app uploads logs
+  && mkdir -p uploads logs /home/app/.cache \
+  && chown -R app:app uploads logs /home/app/.cache
 USER app
 
 EXPOSE 5001
