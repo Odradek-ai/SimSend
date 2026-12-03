@@ -24,6 +24,10 @@ dependencies = [
     # OASIS social-media simulation
     "camel-oasis==0.2.5",
     "camel-ai==0.2.78",
+    # camel-oasis needs torch (through sentence-transformers). Listed directly only so that
+    # [tool.uv.sources] below applies: uv uses it for direct dependencies alone, and without it
+    # the lockfile pulls the multi-GB CUDA build from PyPI.
+    "torch>=2.9,<2.10",  # the version the lockfile had before; raise deliberately
     
     # File parsing
     "PyMuPDF>=1.24.0",
@@ -51,7 +55,7 @@ testpaths = ["tests"]
 [tool.hatch.build.targets.wheel]
 packages = ["app"]
 
-# Force CPU-only torch (prevents camel-ai from pulling 2.5GB GPU build)
+# Force CPU-only torch (prevents camel-oasis from pulling the multi-GB GPU build; see torch above)
 [[tool.uv.index]]
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
