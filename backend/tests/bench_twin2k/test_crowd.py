@@ -144,14 +144,29 @@ def test_existing_crowd_is_reused(tmp_path, brief):
     assert p1 == p2 and len(calls) == n_calls
 
 
-def test_hash_changes_with_brief_model_or_n():
-    base = crowd_hash("a", SETUP, 300)
+def test_hash_changes_with_brief_model_n_or_prompts():
+    base = crowd_hash("a", SETUP, 300, "ph1")
     assert len(base) == 16
-    assert crowd_hash("b", SETUP, 300) != base
-    assert crowd_hash("a", SETUP, 301) != base
+    assert crowd_hash("b", SETUP, 300, "ph1") != base
+    assert crowd_hash("a", SETUP, 301, "ph1") != base
     other = Setup("t", Model("https://x/v1", "m2", "KEY", None, None), M, M)
-    assert crowd_hash("a", other, 300) != base
-    assert crowd_hash("a", Setup("zzz", M, M, M, 1), 300) == base
+    assert crowd_hash("a", other, 300, "ph1") != base
+    assert crowd_hash("a", SETUP, 300, "ph2") != base
+    assert crowd_hash("a", Setup("zzz", M, M, M, 1), 300, "ph1") == base
+
+
+def test_meta_records_the_prompt_hash_and_a_prompt_change_builds_a_new_crowd(tmp_path, brief, monkeypatch):
+    from bench.twin2k.prompts import prompt_hash
+
+    svc, calls = make_services()
+    first = build(tmp_path, brief, svc, n=12)
+    assert meta_of(first)["prompt_hash"] == prompt_hash()
+    n_calls = len(calls)
+    monkeypatch.setattr("bench.twin2k.crowd.prompt_hash", lambda: "f" * 64)
+    second = build(tmp_path, brief, svc, n=12)
+    assert second != first and len(calls) > n_calls  # not reused: the persona prompts changed
+    assert meta_of(second)["prompt_hash"] == "f" * 64
+    assert meta_of(second)["hash"] in second.name
 
 
 def test_meta_has_demographic_counts(tmp_path, brief):

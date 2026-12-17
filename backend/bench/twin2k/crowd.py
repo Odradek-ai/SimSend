@@ -3,7 +3,8 @@
 Runs SimSend's steps on a fixed brief (ontology, Zep graph, entities), keeps the
 entities the product treats as individuals, and generates N personas spread
 evenly over them. The result is frozen to a JSONL file named by a hash of the
-brief, the persona model and N, so later runs never need Zep.
+brief, the persona model, N and the prompt hash (which covers the persona
+prompts), so later runs never need Zep, and a prompt change gets a new crowd.
 """
 
 import hashlib
@@ -17,6 +18,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from .prompts import prompt_hash
 from .setups import Setup, api_key
 
 HERE = Path(__file__).resolve().parent
@@ -82,8 +84,9 @@ def _real_services() -> CrowdServices:
     return CrowdServices(make_ontology, make_graph, read_entities, make_generator)
 
 
-def crowd_hash(brief_text: str, setup: Setup, n: int) -> str:
-    payload = json.dumps([brief_text, setup.persona.base_url, setup.persona.model, n])
+def crowd_hash(brief_text: str, setup: Setup, n: int, p_hash: str) -> str:
+    """p_hash is prompts.prompt_hash(): the persona prompts are part of what made the crowd."""
+    payload = json.dumps([brief_text, setup.persona.base_url, setup.persona.model, n, p_hash])
     return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
 
@@ -113,7 +116,8 @@ def build_crowd(
     services: Optional[CrowdServices] = None,
 ) -> Path:
     brief = Path(brief_path).read_text()
-    h = crowd_hash(brief, setup, n)
+    p_hash = prompt_hash()
+    h = crowd_hash(brief, setup, n, p_hash)
     out_dir = Path(out_dir)
     path = out_dir / f"personas-{h}.jsonl"
     meta_path = out_dir / f"personas-{h}.meta.json"
@@ -199,6 +203,7 @@ def build_crowd(
     meta = {
         "date": date.today().isoformat(),
         "hash": h,
+        "prompt_hash": p_hash,
         "rule_based_fallbacks": fallbacks["n"],
         "n": n,
         "persona_model": {"base_url": setup.persona.base_url, "model": setup.persona.model},

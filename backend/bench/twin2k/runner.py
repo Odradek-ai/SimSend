@@ -289,11 +289,20 @@ def _parse(call: Call, reply: str):
     return prompts.parse_choice(reply, call.meta["options"])
 
 
-def _crowd_hash(crowd_path: Path) -> str:
+def _crowd_hash(crowd_path: Path, p_hash: str) -> str:
+    """The crowd's hash, from its meta file. Refused unless the crowd was built with the current prompt hash: the
+    persona prompts made the crowd, so after a prompt change the old crowd would carry the new hash's label."""
     meta_path = crowd_path.with_name(crowd_path.name.removesuffix(".jsonl") + ".meta.json")
     if not meta_path.exists():
         raise RunRefused(f"crowd meta file missing: {meta_path} (rebuild the crowd with the personas command)")
-    return json.loads(meta_path.read_text(encoding="utf-8"))["hash"]
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    built_with = meta.get("prompt_hash")
+    if built_with != p_hash:
+        why = ("records no prompt hash" if built_with is None
+               else f"was built with prompt hash {built_with[:12]}..., the prompts now hash to {p_hash[:12]}...")
+        raise RunRefused(f"the crowd {crowd_path.name} {why}; rebuild the crowd with the personas command (it "
+                         "writes a new crowd file) and pass that file with --crowd")
+    return meta["hash"]
 
 
 def _fmt_cost(cost: float | None) -> str:
@@ -335,8 +344,10 @@ async def run(condition: str, setups: list[Setup], sealed: bool, max_cost: float
     else:
         if crowd_path is None or not Path(crowd_path).exists():
             raise RunRefused(f"the {condition} condition needs a crowd file (got {crowd_path})")
-        crowd, c_hash = load_crowd(Path(crowd_path)), _crowd_hash(Path(crowd_path))
+        crowd = load_crowd(Path(crowd_path))
     p_hash = prompt_hash()
+    if condition != "direct":
+        c_hash = _crowd_hash(Path(crowd_path), p_hash)
 
     previous = read_lines(run_dir) if run_dir.exists() else []
     fingerprints = {s.name: fingerprint(s) for s in setups}

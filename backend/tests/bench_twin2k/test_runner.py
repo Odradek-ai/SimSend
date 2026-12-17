@@ -77,14 +77,16 @@ def _profile(pid: int) -> dict:
             "profession": "Clerk", "interested_topics": ["groceries"]}
 
 
-def _write_crowd(directory: Path, crowd_hash: str, n: int = N_PERSONAS) -> Path:
+def _write_crowd(directory: Path, crowd_hash: str, n: int = N_PERSONAS, p_hash: str | None = None) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"personas-{crowd_hash}.jsonl"
     with open(path, "w") as fh:
         for pid in range(n):
             fh.write(json.dumps({"persona_id": pid, "entity_uuid": f"e{pid % 2}", "entity_name": f"E{pid % 2}",
                                  "entity_type": "Shopper", "profile": _profile(pid)}) + "\n")
-    (directory / f"personas-{crowd_hash}.meta.json").write_text(json.dumps({"hash": crowd_hash, "n": n}))
+    from bench.twin2k.prompts import prompt_hash
+    meta = {"hash": crowd_hash, "n": n, "prompt_hash": prompt_hash() if p_hash is None else p_hash}
+    (directory / f"personas-{crowd_hash}.meta.json").write_text(json.dumps(meta))
     return path
 
 
@@ -464,10 +466,31 @@ def test_resume_ignores_other_crowd(env):
 
 
 def test_resume_ignores_other_prompt_hash(env, monkeypatch):
-    _run(env)
+    _run(env, "direct")
     monkeypatch.setattr("bench.twin2k.runner.prompt_hash", lambda: "f" * 64)
-    _, fake = _run(env)
-    assert len(fake.requests) == _expected_calls(DEV)
+    _, fake = _run(env, "direct")
+    assert len(fake.requests) == len(DEV) * 11
+
+
+def test_crowd_built_with_other_prompts_is_refused(env, monkeypatch):
+    fake = FakeLLM()
+    monkeypatch.setattr("bench.twin2k.runner.prompt_hash", lambda: "f" * 64)
+    with pytest.raises(RunRefused, match="rebuild the crowd"):
+        _run(env, fake=fake)  # the crowd's meta holds the old prompt hash
+    rebuilt = _write_crowd(env.tmp / "crowds2", "bbbb2222", p_hash="f" * 64)
+    _, fake2 = _run(env, crowd=rebuilt)
+    assert fake.requests == [] and len(fake2.requests) == _expected_calls(DEV)
+
+
+def test_crowd_without_a_prompt_hash_is_refused(env):
+    meta_path = env.crowd.with_name("personas-aaaa1111.meta.json")
+    meta = json.loads(meta_path.read_text())
+    del meta["prompt_hash"]
+    meta_path.write_text(json.dumps(meta))
+    fake = FakeLLM()
+    with pytest.raises(RunRefused, match="rebuild the crowd"):
+        _run(env, "faceless", fake=fake)
+    assert fake.requests == []
 
 
 def test_dev_run_never_touches_sealed_products(env):
@@ -554,11 +577,12 @@ def test_resume_with_another_crowd_is_refused(env):
 
 
 def test_resume_with_another_prompt_hash_is_refused(env, monkeypatch):
-    first, _ = _run(env, sealed=True, fake=FakeLLM(_failing_on("loop03")))
+    # direct: a crowd condition would be stopped earlier, by its crowd's prompt hash.
+    first, _ = _run(env, "direct", sealed=True, fake=FakeLLM(_failing_on("loop03")))
     monkeypatch.setattr("bench.twin2k.runner.prompt_hash", lambda: "f" * 64)
     fake = FakeLLM()
     with pytest.raises(RunRefused, match="prompt_hash"):
-        _run(env, sealed=True, resume=first, fake=fake)
+        _run(env, "direct", sealed=True, resume=first, fake=fake)
     assert fake.requests == []
 
 
