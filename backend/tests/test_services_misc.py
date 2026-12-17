@@ -176,3 +176,34 @@ def test_stop_is_bounded_when_zep_is_down(updater, monkeypatch):
     updater.stop(flush_timeout=2)
     assert time.monotonic() - started < 6
     assert updater.get_stats()["items_sent"] == 0
+
+
+# ------------------------------------------------- report interview prefix
+
+def test_report_interview_prefix_is_module_constant():
+    from app.services.zep_tools import REPORT_INTERVIEW_PROMPT_PREFIX
+
+    assert REPORT_INTERVIEW_PROMPT_PREFIX.startswith("You are being interviewed.")
+    assert REPORT_INTERVIEW_PROMPT_PREFIX.endswith("\n\n")
+
+
+def test_report_interviews_send_the_constant_prefix(monkeypatch):
+    """interview_agents sends exactly the constant plus the numbered questions (the benchmark relies on it)."""
+    from app.services import zep_tools
+    from app.services.simulation_runner import SimulationRunner
+
+    sent = []
+
+    def fake_batch(simulation_id, interviews, platform=None, timeout=0):
+        sent.extend(i["prompt"] for i in interviews)
+        return {"success": False, "error": "stopped by test"}
+
+    service = zep_tools.ZepToolsService(api_key="test-key")
+    agent = {"username": "a0", "bio": "b"}
+    monkeypatch.setattr(service, "_load_agent_profiles", lambda simulation_id: [agent])
+    monkeypatch.setattr(service, "_select_agents_for_interview", lambda **kw: ([agent], [0], "only one"))
+    monkeypatch.setattr(SimulationRunner, "interview_agents_batch", fake_batch)
+
+    service.interview_agents("sim_x", "topic", custom_questions=["First?", "Second?"])
+
+    assert sent == [zep_tools.REPORT_INTERVIEW_PROMPT_PREFIX + "1. First?\n2. Second?"]
