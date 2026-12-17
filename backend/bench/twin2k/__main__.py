@@ -56,6 +56,20 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_report(args: argparse.Namespace) -> int:
+    from .report import build_report, default_run_ids
+
+    run_ids = args.run or default_run_ids(Path(args.run_dir))
+    try:
+        path = build_report(run_ids, Path(args.run_dir), Path(args.out_dir), prepared_dir=Path(args.prepared_dir),
+                            crowd_dir=Path(args.crowd_dir))
+    except (FileNotFoundError, ValueError) as e:
+        print(f"Stopped: {e}", file=sys.stderr)
+        return 1
+    print(f"Report: {path}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m bench.twin2k")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -83,6 +97,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--prepared-dir", default="bench/data/twin2k/prepared")
     p.add_argument("--run-dir", default="bench/data/twin2k/runs")
     p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("report", help="score run files and write the Markdown report")
+    p.add_argument("--run", action="append", metavar="RUN_ID",
+                   help="run ID, repeatable (default: the latest run of each condition, development and sealed "
+                        "apart); every run file of the same run group is read with it")
+    p.add_argument("--run-dir", default="bench/data/twin2k/runs")
+    p.add_argument("--prepared-dir", default="bench/data/twin2k/prepared")
+    p.add_argument("--crowd-dir", default="bench/data/twin2k")
+    p.add_argument("--out-dir", default="bench/data/twin2k/reports")
+    p.set_defaults(func=cmd_report)
     return parser
 
 

@@ -46,3 +46,8 @@ Run from `backend/`. More commands are added as the harness grows.
    A rerun skips answered calls and retries only failed ones. `--sealed` runs the sealed products, once per setup
    and prompt hash; `--resume RUN_ID` continues that same run (retrying its errors), the only way to go on with a
    sealed run. `--crowd` picks the crowd file when there is more than one.
+4. `python -m bench.twin2k report [--run RUN_ID ...]` scores the runs and writes
+   `bench/data/twin2k/reports/<date>-<setup>.md`. The default is the latest run of each condition, development and
+   sealed apart. A run brings in every run file of its group (same condition, setup, crowd, prompt hash and
+   sealed flag), and the last line per call counts. The verdict is given only for a sealed `crowd` and a sealed
+   `direct` run of the same setup and prompt hash.
