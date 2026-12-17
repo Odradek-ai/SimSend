@@ -109,6 +109,15 @@ SimSend's own services for crowd building, pytest. Run with uv: `~/.cache/uv-too
     slots)
   - `class DataError(Exception)`
 
+- **Confirmed layout (controller, 2026-12-17; binding).** The pricing layout is already worked out. See the spec's
+  "Where the pricing data really is". Pricing is read only from `raw/wave_3_labels_anonymized.csv` and
+  `raw/wave_4_labels_anonymized.csv` under the data dir. Each file has 3 header rows: column names, question text, and
+  ImportId. Join them on `TWIN_ID`. Never read `QID9_*` from the cleaned CSVs: they follow display order. Product
+  names come from the catalogue's `QID9_n` text, and loop = respondent `TWIN_ID` 1's n-th `randDollarsString`
+  entry (check that its price equals the catalogue's, or raise `DataError`). The regular price is the 6th of the
+  loop's 11 sorted distinct prices, and `price_index` is the position in that sorted list (0..10); raise `DataError`
+  if a loop does not have exactly 11. The experiments still come from the cleaned CSVs. Expected on the real files:
+  40 products, 440 cells per wave, `PRICING_IN_WAVE4 = True`, and 79 respondents left out.
 - [ ] **Step 1: Inspect the real files.** The owner downloads them first (see README, written in Step 3). Open
   `question_catalog.json`, `wave1_3_response_label.csv` and `wave4_response_label.csv`, and record in `layout.py`, as
   module constants with a one-line comment each:

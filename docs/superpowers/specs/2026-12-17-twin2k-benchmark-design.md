@@ -64,9 +64,9 @@ commercial use is allowed with attribution). 2,058 US adults, recruited on Proli
 age, sex and ethnicity, answered about 500 questions over four waves between January and February 2025. Wave 4
 repeated 88 questions about two weeks later.
 
-- The owner downloads the files by hand into `backend/bench/data/twin2k/` (ignored by git, about 650 MB in all).
-  `backend/bench/twin2k/README.md` lists exactly which files are needed: the question catalogue, and the wave 1–3
-  and wave 4 answer CSVs (label versions). The harness reads them with the standard `csv` and `json` modules. They are
+- The owner downloads the files by hand into `backend/bench/data/twin2k/` (ignored by git, about 56 MB in all).
+  `backend/bench/twin2k/README.md` lists exactly which files are needed: the question catalogue, the wave 1–3
+  and wave 4 answer CSVs (label versions), and the raw wave 3 and wave 4 label exports (for pricing, see below). The harness reads them with the standard `csv` and `json` modules. They are
   data, and nothing in them is executed.
 - Only **answer distributions across the crowd** are used. No respondent's profile is shown to a model.
 - The `full_persona` files are not used. Their text mixes in wave 4 answers.
@@ -85,6 +85,25 @@ repeated 88 questions about two weeks later.
 
 Before anything else, `prepare` must confirm how prices were given out (one random price per person per product, as
 the paper describes) and print the number of real answers per cell. Expect about 185 per cell in each wave.
+
+**Where the pricing data really is (checked on the real files, 2026-12-17).** The cleaned CSVs cannot be used for
+pricing: their `QID9_1`…`QID9_40` columns follow each person's own display order, so `QID9_1` is a different product
+for different people, and the shown price is not stored. Pricing is read from the raw survey exports instead
+(`raw_data/wave_3_labels_anonymized.csv` and `raw_data/wave_4_labels_anonymized.csv`, about 25 MB together):
+
+- `randDollarsString` holds each person's 40 prices as `<loop>:$<price>` entries (`$0 (product is free)` for 0%), in
+  the order that person saw them. Each loop number is one product. Its 11 distinct prices across people are the 11
+  price points, and the middle one (the 6th, 100%) is the regular price.
+- Wave 3 answers are in `<loop>_choice questions`, by loop number. Wave 4 answers are in `<k>_Q295`, by display
+  position: the k-th entry of that person's `randDollarsString` names the product and price. Each person saw the same
+  price for each product in both waves, so the retest compares the same people at the same prices. On these files,
+  the same person gives the same answer in both waves 84% of the time.
+- People whose `randDollarsString` does not hold exactly 40 entries with 40 different loop numbers (79 of 2,058,
+  probably from page refreshes) are left out of the pricing study in both waves.
+- Product names come from the catalogue: `QID9_n`'s text is respondent 1's n-th product, so loop = respondent 1's
+  n-th `randDollarsString` entry. All 40 map uniquely, and respondent 1's prices equal the catalogue's for all 40.
+
+Answers per cell on the real files: 146 minimum, 188 median, 224 maximum, before leaving out the 79.
 
 ### Split
 
