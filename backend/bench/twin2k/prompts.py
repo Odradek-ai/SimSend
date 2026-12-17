@@ -122,7 +122,11 @@ def persona_messages(profile: dict, platform: str, user_text: str) -> list[dict]
     entry). perform_interview sends the system message (cut at "# RESPONSE FORMAT"), then the agent's memory, then
     the question. A fresh agent's memory already holds the system message, so it appears twice.
     """
-    info = _user_info(profile, platform)
+    return info_messages(_user_info(profile, platform), user_text)
+
+
+def info_messages(info, user_text: str) -> list[dict]:
+    """The messages perform_interview sends for an agent with this OASIS UserInfo and no history."""
     with contextlib.redirect_stdout(io.StringIO()):  # UserInfo's Reddit message prints the profile
         system = info.to_system_message()
     return [

@@ -51,3 +51,8 @@ Run from `backend/`. More commands are added as the harness grows.
    sealed apart. A run brings in every run file of its group (same condition, setup, crowd, prompt hash and
    sealed flag), and the last line per call counts. The verdict is given only for a sealed `crowd` and a sealed
    `direct` run of the same setup and prompt hash.
+5. `python -m bench.twin2k check [--base-url http://localhost:5001] [--setup env] [--rounds 10]` drives a local
+   SimSend (localhost, 127.0.0.1 or [::1] only) through 5 full runs on development products, from a brief rendered
+   from `check_brief.md`. It interviews every individual agent after the rounds, then asks the same agents with no
+   history, and writes `check-after` / `check-before` lines. Use the setup the local SimSend runs. A rerun skips
+   products already done. The report shows the paired shift in buy share.

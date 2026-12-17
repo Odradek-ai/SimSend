@@ -70,6 +70,23 @@ def cmd_report(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_check(args: argparse.Namespace) -> int:
+    import asyncio
+
+    from .check import CheckFailed, CheckRefused, run_check
+    from .setups import load_setup
+
+    setup = load_setup(args.setup, path=SETUPS_PATH)
+    try:
+        run_id = asyncio.run(run_check(args.base_url, setup, Path(args.run_dir), rounds=args.rounds,
+                                       prepared_dir=Path(args.prepared_dir)))
+    except (CheckRefused, CheckFailed) as e:
+        print(f"Stopped: {e}", file=sys.stderr)
+        return 1
+    print(f"Run ID: {run_id}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m bench.twin2k")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -107,6 +124,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--crowd-dir", default="bench/data/twin2k")
     p.add_argument("--out-dir", default="bench/data/twin2k/reports")
     p.set_defaults(func=cmd_report)
+
+    p = sub.add_parser("check", help="rounds or no rounds: drive a local SimSend and compare purchase answers")
+    p.add_argument("--base-url", default="http://localhost:5001", help="a local SimSend (localhost only)")
+    p.add_argument("--setup", default="env", help="the models the local SimSend runs (default: env)")
+    p.add_argument("--rounds", type=int, default=10)
+    p.add_argument("--prepared-dir", default="bench/data/twin2k/prepared")
+    p.add_argument("--run-dir", default="bench/data/twin2k/runs")
+    p.set_defaults(func=cmd_check)
     return parser
 
 

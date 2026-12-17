@@ -429,11 +429,41 @@ def _side_section(groups: list[Group], dataset: Dataset, dev: list[str], sealed:
     if any(g.condition == "direct" and any(x.get("model_role") != "twitter" for x in g.lines) for g in groups):
         out += ["### direct on the Reddit agent model", "", "See the `direct (reddit model)` rows under Pricing.", ""]
     out += _experiments_part(groups, dataset)
-    check = [g for g in groups if g.condition == "check"]
-    out += ["### Pipeline check", ""]
-    out += ([f"{len(g.lines)} pipeline check lines in {', '.join(g.run_ids)}; the check command scores them."
-             for g in check] or ["No pipeline check results in this report."])
+    out += _check_part(groups)
     return out + [""]
+
+
+def _check_part(groups: list[Group]) -> list[str]:
+    """The pipeline check: check-after and check-before groups of one (fingerprint, prompt hash) are scored
+    together."""
+    from .check import CONDITIONS, shift
+
+    out = ["### Pipeline check", ""]
+    pooled: dict[tuple, list[Group]] = defaultdict(list)
+    for g in groups:
+        if g.condition in CONDITIONS:
+            pooled[(g.fingerprint, g.prompt_hash, g.sealed)].append(g)
+    if not pooled:
+        return out + ["No pipeline check results in this report."]
+    for parts in pooled.values():
+        s = shift([x for g in parts for x in g.lines])
+        setup = "+".join(dict.fromkeys(name for g in parts for name in g.setups)) or "?"
+        runs = ", ".join(sorted({r for g in parts for r in g.run_ids}))
+        if not s["n_pairs"]:
+            out += [f"check on {setup} ({runs}): no paired answers.", ""]
+            continue
+        out += [f"check on {setup} ({runs}): buy share after the rounds minus with no rounds "
+                f"{_pts(s['diff'], True)} pts over {s['n_pairs']} paired answers (the same agents, one seeded price "
+                f"each), 95% interval {_pts(s['low'], True)} to {_pts(s['high'], True)} (bootstrap over the pairs).",
+                ""]
+        if s["counts"]:
+            out += [f"**The rounds move purchase answers: a shift of {_pts(s['diff'], True)} points.** The main "
+                    "score was measured without the social discussion, and real runs may differ by about that much.",
+                    ""]
+        else:
+            out += ["The shift does not count: it counts when its 95% interval excludes 0 and it is at least 5 "
+                    "points.", ""]
+    return out
 
 
 def _unreadable_section(groups: list[Group]) -> list[str]:
