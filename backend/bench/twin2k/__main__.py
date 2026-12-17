@@ -4,8 +4,16 @@ import argparse
 import sys
 from pathlib import Path
 
+from . import split
+
 SETUPS_PATH = Path("bench/setups.json")
 CROWD_DIR = Path("bench/data/twin2k")
+SEALED_PATH = split.SEALED_PATH
+
+
+def crowd_services():
+    """The services the personas command uses; None means the real ones. Tests replace this function."""
+    return None
 
 
 def cmd_personas(args: argparse.Namespace) -> int:
@@ -13,7 +21,7 @@ def cmd_personas(args: argparse.Namespace) -> int:
     from .setups import load_setup
 
     setup = load_setup(args.setup, path=SETUPS_PATH)
-    path = build_crowd(setup, n=args.n)
+    path = build_crowd(setup, n=args.n, out_dir=CROWD_DIR, services=crowd_services())
     print(f"Crowd file: {path}")
     return 0
 
@@ -21,12 +29,13 @@ def cmd_personas(args: argparse.Namespace) -> int:
 def cmd_prepare(args: argparse.Namespace) -> int:
     from .split import prepare
 
-    prepare(Path(args.data_dir), Path(args.out_dir))
+    prepare(Path(args.data_dir), Path(args.out_dir), sealed_path=SEALED_PATH)
     return 0
 
 
-def default_crowd(directory: Path = CROWD_DIR) -> Path:
+def default_crowd(directory: Path | None = None) -> Path:
     """The only personas-*.jsonl crowd file in directory; stops when there is none or more than one."""
+    directory = CROWD_DIR if directory is None else directory
     found = sorted(Path(directory).glob("personas-*.jsonl"))
     if not found:
         raise SystemExit(f"no crowd file (personas-*.jsonl) in {directory}; build one with the personas command")
@@ -48,7 +57,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         crowd = Path(args.crowd) if args.crowd else default_crowd()
     try:
         run_id = asyncio.run(run(args.condition, setups, args.sealed, args.max_cost, args.yes, Path(args.run_dir),
-                                 prepared_dir=Path(args.prepared_dir), crowd_path=crowd, resume=args.resume))
+                                 prepared_dir=Path(args.prepared_dir), crowd_path=crowd, resume=args.resume,
+                                 sealed_path=SEALED_PATH))
     except RunRefused as e:
         print(f"Stopped: {e}", file=sys.stderr)
         return 1
@@ -62,7 +72,7 @@ def cmd_report(args: argparse.Namespace) -> int:
     run_ids = args.run or default_run_ids(Path(args.run_dir))
     try:
         path = build_report(run_ids, Path(args.run_dir), Path(args.out_dir), prepared_dir=Path(args.prepared_dir),
-                            crowd_dir=Path(args.crowd_dir))
+                            crowd_dir=Path(args.crowd_dir), sealed_path=SEALED_PATH)
     except (FileNotFoundError, ValueError) as e:
         print(f"Stopped: {e}", file=sys.stderr)
         return 1
@@ -79,7 +89,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     setup = load_setup(args.setup, path=SETUPS_PATH)
     try:
         run_id = asyncio.run(run_check(args.base_url, setup, Path(args.run_dir), rounds=args.rounds,
-                                       prepared_dir=Path(args.prepared_dir)))
+                                       prepared_dir=Path(args.prepared_dir), sealed_path=SEALED_PATH))
     except (CheckRefused, CheckFailed) as e:
         print(f"Stopped: {e}", file=sys.stderr)
         return 1
