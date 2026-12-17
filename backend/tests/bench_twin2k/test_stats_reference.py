@@ -4,7 +4,7 @@ import pytest
 
 from bench.twin2k import layout
 from bench.twin2k.data import Cell
-from bench.twin2k.stats import mae, retest_mae, sample_floor
+from bench.twin2k.stats import mae, real_floor, retest_mae, sample_floor
 
 
 def test_mae_known_values():
@@ -35,3 +35,18 @@ def test_floor_ignores_wave4_cells():
     n_sim = {("p", i): 30 for i in range(5)}
     with_w4 = real + [Cell("p", i, float(i), "w4", 29, 1) for i in range(5)]  # a very different share
     assert sample_floor(with_w4, n_sim, b=100) == sample_floor(real, n_sim, b=100)
+
+
+def test_real_floor_is_the_real_side_noise_only():
+    # One cell, p = 0.5, 4 real answers: E|X/4 - 0.5| for X ~ Bin(4, 0.5) is 3/16.
+    real = [Cell("p", 0, 1.0, "w1_3", 2, 2)]
+    assert real_floor(real, {("p", 0)}, b=4000) == pytest.approx(3 / 16, abs=0.01)
+    assert real_floor(real, {("p", 0)}, b=200) == real_floor(real, {("p", 0)}, b=200)
+
+
+def test_real_floor_is_below_the_sample_floor():
+    real = [Cell("p", i, float(i), "w1_3", 10 + i, 20 - i) for i in range(5)]
+    cells = {("p", i) for i in range(5)}
+    assert real_floor(real, cells, b=300) < sample_floor(real, {c: 80 for c in cells}, b=300)
+    with_w4 = real + [Cell("p", i, float(i), "w4", 29, 1) for i in range(5)]
+    assert real_floor(with_w4, cells, b=100) == real_floor(real, cells, b=100)

@@ -59,6 +59,23 @@ def sample_floor(real: list[Cell], n_sim_per_cell: dict[tuple[str, int], int], b
     return fmean(totals)
 
 
+def real_floor(real: list[Cell], cells, b: int = 2000, seed: int = 20261217) -> float:
+    """The floor for a condition that gives one estimate per cell and draws no sample (`direct`): only the real
+    side's sampling noise, the expected |p_real_hat - p| with n_real answers drawn from the real share p. Mean over
+    the given (product_id, price_index) cells, then over b draws, as sample_floor. Wave 1-3 cells only."""
+    rng = random.Random(seed)
+    wanted = set(cells)
+    usable = [c for c in real if c.wave == SCORE_WAVE and c.share is not None and (c.product_id, c.price_index)
+              in wanted]
+    if not usable:
+        raise ValueError("no cells with a real share among the given cells")
+    totals = []
+    for _ in range(b):
+        totals.append(fmean(abs(_binomial(rng, c.yes + c.no, c.share) / (c.yes + c.no) - c.share)
+                            for c in usable))
+    return fmean(totals)
+
+
 # --- Run lines ----------------------------------------------------------------------------------------------------
 
 

@@ -165,6 +165,22 @@ def test_report_sections_and_attribution(env):
     assert text.rstrip().endswith(ATTRIBUTION)
 
 
+def _floor_column(text: str, label: str) -> float:
+    table = text.split("### Development products")[1].split("\n\n- ")[0]
+    row = next(r for r in table.splitlines() if r.startswith(f"| {label} |"))
+    return float(row.split("|")[4])
+
+
+def test_direct_floor_counts_real_side_noise_and_is_below_the_crowd_floor(env):
+    _write_run(env["run_dir"], "20261217T100000Z-crowd", "crowd", False)
+    _write_run(env["run_dir"], "20261217T110000Z-direct", "direct", False)
+    text = _report(env, ["20261217T100000Z-crowd", "20261217T110000Z-direct"])
+    direct, crowd = _floor_column(text, "direct"), _floor_column(text, "crowd")
+    assert 0 < direct < crowd
+    assert "n/a (one estimate per cell)" not in text
+    assert "The crowd's floor is higher because the crowd is itself a sample" in text
+
+
 def test_report_flags_model_name_change(env):
     _write_run(env["run_dir"], "20261217T100000Z-crowd", "crowd", False, returned="small-2501")
     _write_run(env["run_dir"], "20261218T100000Z-direct", "direct", False, returned="small-2503")

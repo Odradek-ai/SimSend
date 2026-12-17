@@ -285,7 +285,7 @@ def _pricing_section(groups: list[Group], dataset: Dataset, dev: list[str], seal
         for label, g, lines in rows:
             cells = stats.sim_cells(lines, g.condition)
             s = stats.score_pricing(real, cells, products)
-            floor = "n/a (one estimate per cell)" if g.condition == "direct" else _pts(_floor(real, cells, b))
+            floor = _pts(_real_floor(real, cells, b) if g.condition == "direct" else _floor(real, cells, b))
             per_cell = s["answers"] / s["cells_used"] if s["cells_used"] else None
             out.append(f"| {label} | {g.setup} | {_pts(s['mae'])} | {floor} | {_pts(s['bias'], True)} | "
                        f"{_num(s['slope_ratio'])} | {_num(s['mean_curve_corr'])} | "
@@ -298,6 +298,10 @@ def _pricing_section(groups: list[Group], dataset: Dataset, dev: list[str], seal
                 f"{_pts(retest) + ' pts' if retest is not None else 'not available'}.",
                 "- Sample floor: the MAE two perfect samplers of these sizes would still show (the simulated "
                 "answers per cell against the real ones), by bootstrap. No simulator can reliably beat it.",
+                "- For `direct`, the floor counts only the real side's noise (the expected gap between the real "
+                "share and the true share, by the same bootstrap), because `direct` gives one estimate per cell and "
+                "draws no sample. The crowd's floor is higher because the crowd is itself a sample of answers per "
+                "cell, with sampling noise of its own.",
                 f"- Real answers per cell: {min(n_real, default=0)} to {max(n_real, default=0)}.", ""]
     return out
 
@@ -306,6 +310,13 @@ def _floor(real, cells: dict, b: int) -> float | None:
     n = {k: round(v[0] + v[1]) for k, v in cells.items() if round(v[0] + v[1]) > 0}
     try:
         return stats.sample_floor(real, n, b=b)
+    except ValueError:
+        return None
+
+
+def _real_floor(real, cells: dict, b: int) -> float | None:
+    try:
+        return stats.real_floor(real, [k for k, v in cells.items() if v[0] + v[1] > 0], b=b)
     except ValueError:
         return None
 
