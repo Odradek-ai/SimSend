@@ -200,18 +200,26 @@ def estimate_cost(calls: list[Call], setup: Setup) -> float | None:
 # --- Run files ----------------------------------------------------------------------------------------------------
 
 
-def read_lines(run_dir: Path) -> list[dict]:
-    """Every line of every run file. A line torn by a crash mid-write is skipped."""
+def read_lines_of(path: Path) -> list[dict]:
+    """The lines of one run file. A line torn by a crash mid-write is skipped.
+
+    A resumed run appends its retries to its own file, so one key can have an `error` line and a later `ok` line:
+    the last line per key is the one that counts.
+    """
     out = []
-    for path in sorted(Path(run_dir).glob("*.jsonl")):
-        with open(path, encoding="utf-8") as fh:
-            for raw in fh:
-                if raw.strip():
-                    try:
-                        out.append(json.loads(raw))
-                    except json.JSONDecodeError:
-                        continue
+    with open(path, encoding="utf-8") as fh:
+        for raw in fh:
+            if raw.strip():
+                try:
+                    out.append(json.loads(raw))
+                except json.JSONDecodeError:
+                    continue
     return out
+
+
+def read_lines(run_dir: Path) -> list[dict]:
+    """Every line of every run file in run_dir."""
+    return [line for path in sorted(Path(run_dir).glob("*.jsonl")) for line in read_lines_of(path)]
 
 
 def new_run_id(run_dir: Path, label: str) -> str:
@@ -274,14 +282,18 @@ def _fmt_cost(cost: float | None) -> str:
 
 async def run(condition: str, setups: list[Setup], sealed: bool, max_cost: float, yes: bool, run_dir: Path,
               client_factory=None, *, prepared_dir: Path = PREPARED_DIR, crowd_path: Path | None = None,
-              sealed_path: Path = SEALED_PATH) -> str:
+              sealed_path: Path = SEALED_PATH, resume: str | None = None) -> str:
     """Run one condition on each setup. Returns the run ID; lines go to run_dir/<run-id>.jsonl.
 
-    Raises RunRefused, before any call, for a second sealed run, a missing crowd, or a cost above max_cost (or
-    unknown) without `yes`.
+    `resume` continues an earlier run of the same condition and kind (sealed or not) in its own file: answered
+    calls are skipped and its `error` lines retried. It is the only way to go on with a sealed run once it exists.
+
+    Raises RunRefused, before any call, for duplicate setups, a second sealed run, a run ID that can't be resumed,
+    a missing crowd, or a cost above max_cost (or unknown) without `yes`.
     """
     if condition not in CONDITIONS:
         raise ValueError(f"unknown condition {condition!r} (expected one of {', '.join(CONDITIONS)})")
+    _refuse_duplicate_setups(setups)
     run_dir = Path(run_dir)
     dataset = load_prepared(prepared_dir)
     sealed_ids = set(json.loads(Path(sealed_path).read_text(encoding="utf-8")))
@@ -302,13 +314,18 @@ async def run(condition: str, setups: list[Setup], sealed: bool, max_cost: float
 
     previous = read_lines(run_dir) if run_dir.exists() else []
     fingerprints = {s.name: fingerprint(s) for s in setups}
+    if resume is not None:
+        _check_resumable(run_dir, resume, condition, sealed)
     if sealed:
         for s in setups:
+            # A sealed run that exists may only be resumed (same run ID); any other sealed run is refused.
             if any(x.get("sealed") is True and x.get("condition") == condition
                    and x.get("fingerprint") == fingerprints[s.name] and x.get("prompt_hash") == p_hash
+                   and x.get("run_id") != resume
                    for x in previous):
                 raise RunRefused(f"a sealed {condition} run already exists for setup {s.name!r} with this prompt "
-                                 "hash; a sealed run is allowed once per (setup, prompt hash)")
+                                 "hash; a sealed run is allowed once per (setup, prompt hash). Resume it with "
+                                 "--resume <its run ID> to retry its errors")
     done = {(x.get("condition"), x.get("fingerprint"), x.get("crowd_hash"), x.get("prompt_hash"), x.get("key"))
             for x in previous if x.get("status") in DONE}
 
@@ -325,7 +342,7 @@ async def run(condition: str, setups: list[Setup], sealed: bool, max_cost: float
     n_todo = sum(len(t) for _, t in plans)
     print(f"Total: {n_todo} calls, estimated {_fmt_cost(total_cost)} (cap €{max_cost:.2f})")
 
-    run_id = new_run_id(run_dir, f"{condition}-sealed" if sealed else condition)
+    run_id = resume or new_run_id(run_dir, f"{condition}-sealed" if sealed else condition)
     if n_todo == 0:
         print("Nothing to run: every call already has an answer.")
         return run_id
@@ -359,18 +376,19 @@ async def run(condition: str, setups: list[Setup], sealed: bool, max_cost: float
             try:
                 response = await clients[(m.base_url, m.model, m.key_env)].chat.completions.create(
                     model=m.model, messages=call.messages)
-            except Exception as e:  # the SDK has retried already; record and carry on
-                line.update(status="error", error=f"{type(e).__name__}: {e}")
-            else:
+                # Inside the try: a malformed reply (no choices, e.g. a content filter) is this call's error only.
                 raw = response.choices[0].message.content or ""
                 usage = getattr(response, "usage", None)
                 answer = _parse(call, raw)
-                line.update(
+                result = dict(
                     returned_model=getattr(response, "model", None), raw=raw, answer=answer,
                     prompt_tokens=getattr(usage, "prompt_tokens", None),
                     completion_tokens=getattr(usage, "completion_tokens", None),
                     status="unreadable" if answer is None else "ok",
                 )
+            except Exception as e:  # the SDK has retried already; record and carry on
+                result = dict(status="error", error=f"{type(e).__name__}: {e}")
+            line.update(result)
         out.write(line)
         tally[s.name][line["status"]] += 1
         finished = sum(sum(c.values()) for c in tally.values())
@@ -378,8 +396,14 @@ async def run(condition: str, setups: list[Setup], sealed: bool, max_cost: float
             print(f"{finished} of {n_todo} calls done")
 
     try:
-        await asyncio.gather(*(one(s, sem, c) for s, todo in plans
-                               for sem in [asyncio.Semaphore(max(1, s.concurrency))] for c in todo))
+        # return_exceptions: one call that fails in an unforeseen way (say, writing its line) never stops its
+        # siblings; the first such failure is raised once all of them have finished.
+        results = await asyncio.gather(*(one(s, sem, c) for s, todo in plans
+                                         for sem in [asyncio.Semaphore(max(1, s.concurrency))] for c in todo),
+                                       return_exceptions=True)
+        failures = [r for r in results if isinstance(r, BaseException)]
+        if failures:
+            raise failures[0]
     finally:
         out.close()
         _print_summary(condition, tally)
@@ -389,6 +413,28 @@ async def run(condition: str, setups: list[Setup], sealed: bool, max_cost: float
                 await close()
     print(f"Run file: {out.path}")
     return run_id
+
+
+def _refuse_duplicate_setups(setups: list[Setup]) -> None:
+    """The same setup twice in one run would pay for the same calls twice."""
+    names = Counter(s.name for s in setups)
+    prints = Counter(fingerprint(s) for s in setups)
+    if any(n > 1 for n in names.values()):
+        raise RunRefused(f"setup named twice: {sorted(k for k, n in names.items() if n > 1)}")
+    if any(n > 1 for n in prints.values()):
+        same = [s.name for s in setups if prints[fingerprint(s)] > 1]
+        raise RunRefused(f"the same models given twice under different names: {same}")
+
+
+def _check_resumable(run_dir: Path, run_id: str, condition: str, sealed: bool) -> None:
+    path = Path(run_dir) / f"{run_id}.jsonl"
+    lines = read_lines_of(path) if path.exists() else []
+    if not lines:
+        raise RunRefused(f"cannot resume {run_id!r}: no run file with lines at {path}")
+    kinds = {(x.get("condition"), x.get("sealed")) for x in lines}
+    if kinds != {(condition, sealed)}:
+        want = f"{'sealed' if sealed else 'development'} {condition}"
+        raise RunRefused(f"cannot resume {run_id!r} as a {want} run: its lines are {sorted(map(str, kinds))}")
 
 
 def _print_summary(condition: str, tally: dict[str, Counter]) -> None:

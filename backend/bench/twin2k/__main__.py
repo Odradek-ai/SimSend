@@ -48,7 +48,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         crowd = Path(args.crowd) if args.crowd else default_crowd()
     try:
         run_id = asyncio.run(run(args.condition, setups, args.sealed, args.max_cost, args.yes, Path(args.run_dir),
-                                 prepared_dir=Path(args.prepared_dir), crowd_path=crowd))
+                                 prepared_dir=Path(args.prepared_dir), crowd_path=crowd, resume=args.resume))
     except RunRefused as e:
         print(f"Stopped: {e}", file=sys.stderr)
         return 1
@@ -77,6 +77,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-cost", type=float, default=10.0, help="stop above this estimate in EUR unless --yes")
     p.add_argument("--yes", action="store_true", help="go ahead whatever the estimate")
     p.add_argument("--crowd", help="crowd file (default: the only personas-*.jsonl in bench/data/twin2k)")
+    p.add_argument("--resume", metavar="RUN_ID",
+                   help="continue that run in its own file, retrying its errors (the only way to go on with a "
+                        "sealed run)")
     p.add_argument("--prepared-dir", default="bench/data/twin2k/prepared")
     p.add_argument("--run-dir", default="bench/data/twin2k/runs")
     p.set_defaults(func=cmd_run)

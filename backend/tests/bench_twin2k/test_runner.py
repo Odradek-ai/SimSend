@@ -151,10 +151,12 @@ class FakeLLM:
         return SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)), close=close)
 
 
-def _run(env, condition="crowd", setups=None, sealed=False, max_cost=1000.0, yes=True, fake=None, crowd=None):
+def _run(env, condition="crowd", setups=None, sealed=False, max_cost=1000.0, yes=True, fake=None, crowd=None,
+         resume=None):
     fake = fake if fake is not None else FakeLLM()
     run_id = asyncio.run(run(condition, setups or [_setup()], sealed, max_cost, yes, env.runs, fake,
-                             prepared_dir=env.prepared, crowd_path=crowd or env.crowd, sealed_path=env.sealed))
+                             prepared_dir=env.prepared, crowd_path=crowd or env.crowd, sealed_path=env.sealed,
+                             resume=resume))
     return run_id, fake
 
 
@@ -354,6 +356,30 @@ def test_failed_call_written_as_error_and_run_continues(env):
     assert all(x["status"] == "ok" for x in lines if x["product_id"] != "loop02")
 
 
+def test_malformed_reply_written_as_error_and_run_continues(env):
+    class Malformed(FakeLLM):
+        def __call__(self, model):
+            client = super().__call__(model)
+            create = client.chat.completions.create
+
+            async def maybe_empty(**kwargs):
+                response = await create(**kwargs)
+                if "Product loop02 at $0 (" in _user_text(kwargs["messages"]):
+                    response.choices = []  # e.g. a content filter
+                return response
+
+            client.chat.completions.create = maybe_empty
+            return client
+
+    run_id, fake = _run(env, "direct", fake=Malformed())
+    lines = _lines(env, run_id)
+    assert len(lines) == len(DEV) * 11 == len(fake.requests)
+    errors = [x for x in lines if x["status"] == "error"]
+    assert [(x["product_id"], x["price_index"]) for x in errors] == [("loop02", 0)]
+    assert errors[0]["error"].startswith("IndexError")
+    assert all(x["status"] == "ok" for x in lines if x is not errors[0])
+
+
 def test_resume_skips_done_and_retries_errors(env, capsys):
     def flaky(messages):
         text = _user_text(messages)
@@ -429,6 +455,69 @@ def test_sealed_requires_flag_and_runs_once(env):
     _run(env, sealed=True, setups=[_setup(twitter=_model("another-model"))])
     # Development runs stay allowed after a sealed run.
     _run(env)
+
+
+def _failing_on(product):
+    def reply(messages):
+        return RuntimeError("timeout") if f"Product {product}" in _user_text(messages) else default_reply(messages)
+    return reply
+
+
+def test_sealed_run_can_be_resumed_and_retries_only_its_errors(env):
+    first, _ = _run(env, sealed=True, fake=FakeLLM(_failing_on("loop03")))
+    errors = {x["key"] for x in _lines(env, first) if x["status"] == "error"}
+    assert errors and len(errors) == N_PERSONAS * 3
+    again, fake = _run(env, sealed=True, resume=first)
+    assert again == first
+    assert len(fake.requests) == len(errors)
+    lines = _lines(env, first)  # the same run file, with the retries appended
+    assert len(lines) == 2 * len(errors)
+    assert {x["key"] for x in lines[len(errors):]} == errors
+    assert all(x["status"] == "ok" and x["run_id"] == first for x in lines[len(errors):])
+    assert len(list(env.runs.glob("*.jsonl"))) == 1
+    # Once complete, resuming makes no calls.
+    _, fake = _run(env, sealed=True, resume=first)
+    assert fake.requests == []
+
+
+def test_new_sealed_run_still_refused_after_resume_exists(env):
+    first, _ = _run(env, sealed=True, fake=FakeLLM(_failing_on("loop03")))
+    fake = FakeLLM()
+    with pytest.raises(RunRefused, match="sealed"):
+        _run(env, sealed=True, fake=fake)
+    assert fake.requests == []
+    # Resuming another run ID (a development run) as the sealed run is refused too.
+    dev_run, _ = _run(env)
+    with pytest.raises(RunRefused):
+        _run(env, sealed=True, resume=dev_run, fake=fake)
+    with pytest.raises(RunRefused):
+        _run(env, sealed=True, resume="20990101T000000Z-crowd-sealed", fake=fake)
+    # A sealed run of another condition can't be resumed under this one.
+    direct_sealed, _ = _run(env, "direct", sealed=True)
+    with pytest.raises(RunRefused):
+        _run(env, sealed=True, resume=direct_sealed, fake=fake)
+    assert fake.requests == []
+
+
+def test_development_run_can_be_resumed_into_its_own_file(env):
+    first, _ = _run(env, fake=FakeLLM(_failing_on("loop02")))
+    again, fake = _run(env, resume=first)
+    assert again == first and len(list(env.runs.glob("*.jsonl"))) == 1
+    with pytest.raises(RunRefused):
+        _run(env, sealed=True, resume=first)
+
+
+@pytest.mark.parametrize("setups", [
+    lambda: [_setup(), _setup()],  # same name
+    lambda: [_setup(name="a"), _setup(name="b")],  # same models under two names
+])
+def test_duplicate_setups_refused_before_planning(env, setups, monkeypatch):
+    planned = []
+    monkeypatch.setattr("bench.twin2k.runner.plan_calls", lambda *a, **k: planned.append(a) or [])
+    fake = FakeLLM()
+    with pytest.raises(RunRefused, match="twice"):
+        _run(env, setups=setups(), fake=fake)
+    assert planned == [] and fake.requests == []
 
 
 def test_sealed_refusal_checks_every_setup_before_any_call(env):
@@ -519,7 +608,10 @@ def test_run_subcommand_options():
     assert (args.condition, args.setup, args.sealed, args.max_cost, args.yes) == ("crowd", ["a", "b"], True, 3.5,
                                                                                    True)
     args = build_parser().parse_args(["run", "--condition", "direct"])
-    assert (args.setup, args.sealed, args.max_cost, args.yes, args.crowd) == (None, False, 10.0, False, None)
+    assert (args.setup, args.sealed, args.max_cost, args.yes, args.crowd, args.resume) == (
+        None, False, 10.0, False, None, None)
+    args = build_parser().parse_args(["run", "--condition", "crowd", "--sealed", "--resume", "20261217T000000Z-x"])
+    assert args.resume == "20261217T000000Z-x"
     with pytest.raises(SystemExit):
         build_parser().parse_args(["run", "--condition", "twins"])
 

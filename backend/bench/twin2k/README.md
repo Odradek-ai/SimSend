@@ -44,4 +44,5 @@ Run from `backend/`. More commands are added as the harness grows.
    asks the questions and writes `bench/data/twin2k/runs/<run-id>.jsonl`. It prints the call count and the
    estimated cost first, and stops above `--max-cost` (default €10), or when a model has no price, unless `--yes`.
    A rerun skips answered calls and retries only failed ones. `--sealed` runs the sealed products, once per setup
-   and prompt hash. `--crowd` picks the crowd file when there is more than one.
+   and prompt hash; `--resume RUN_ID` continues that same run (retrying its errors), the only way to go on with a
+   sealed run. `--crowd` picks the crowd file when there is more than one.
