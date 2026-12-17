@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 from .prompts import prompt_hash
-from .setups import Setup, api_key
+from .setups import MissingKey, Setup, api_key
 
 HERE = Path(__file__).resolve().parent
 DEFAULT_BRIEF = HERE / "brief.md"
@@ -58,7 +58,7 @@ def _real_services() -> CrowdServices:
     def make_graph(brief: str, ontology: Dict[str, Any]) -> str:
         zep_key = os.environ.get("ZEP_API_KEY")
         if not zep_key:
-            raise RuntimeError("API key not set: export ZEP_API_KEY (needed to build the graph)")
+            raise MissingKey("API key not set: export ZEP_API_KEY (needed to build the graph)")
         builder = GraphBuilderService(api_key=zep_key)
         graph_id = builder.create_graph("twin2k-benchmark")
         builder.set_ontology(graph_id, ontology)

@@ -808,3 +808,48 @@ def test_default_crowd_needs_exactly_one_file(tmp_path):
     _write_crowd(tmp_path, "bbbb2222")
     with pytest.raises(SystemExit, match="--crowd"):
         default_crowd(tmp_path)
+
+
+def _cli(monkeypatch, env, setups: str | None):
+    from bench.twin2k import __main__ as cli
+    path = env.tmp / "setups.json"
+    if setups is not None:
+        path.write_text(setups)
+    monkeypatch.setattr(cli, "SETUPS_PATH", path)
+    monkeypatch.setattr(cli, "SEALED_PATH", env.sealed)
+    return cli
+
+
+@pytest.mark.parametrize("setups, message", [
+    (None, "Unknown setup 'nope'"),  # no setups.json
+    ('{"other": {}}', "Unknown setup 'nope'"),
+    ("{not json", "Expecting property name"),  # a JSONDecodeError is a ValueError
+])
+def test_cli_prints_setup_errors_without_a_traceback(env, monkeypatch, capsys, setups, message):
+    cli = _cli(monkeypatch, env, setups)
+    for argv in (["run", "--condition", "direct", "--setup", "nope"], ["personas", "--setup", "nope"]):
+        assert cli.main(argv) == 1
+        err = capsys.readouterr().err
+        assert err.startswith("Stopped: ") and message in err and "Traceback" not in err
+
+
+def test_cli_prints_a_missing_api_key_without_a_traceback(env, monkeypatch, capsys):
+    model = {"base_url": "http://fake.invalid/v1", "model": "m", "key_env": "BENCH_TEST_KEY_NOT_SET",
+             "price_in": 0, "price_out": 0}
+    cli = _cli(monkeypatch, env, json.dumps({"fake": {"persona": model, "twitter": model, "reddit": model}}))
+    monkeypatch.delenv("BENCH_TEST_KEY_NOT_SET", raising=False)
+    assert cli.main(["run", "--condition", "direct", "--setup", "fake", "--prepared-dir", str(env.prepared),
+                     "--run-dir", str(env.runs)]) == 1
+    assert "Stopped: API key not set: export BENCH_TEST_KEY_NOT_SET" in capsys.readouterr().err
+    assert not (env.runs.exists() and list(env.runs.glob("*.jsonl")))
+
+    from bench.twin2k.crowd import CrowdServices
+    from bench.twin2k.setups import api_key
+
+    def make_ontology(setup, brief):
+        api_key(setup.persona)  # as the real services do before their first call
+
+    monkeypatch.setattr(cli, "CROWD_DIR", env.tmp / "crowd-out")
+    monkeypatch.setattr(cli, "crowd_services", lambda: CrowdServices(make_ontology, None, None, None))
+    assert cli.main(["personas", "--setup", "fake", "--n", "6"]) == 1
+    assert "Stopped: API key not set: export BENCH_TEST_KEY_NOT_SET" in capsys.readouterr().err

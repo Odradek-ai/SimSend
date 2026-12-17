@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from bench.twin2k.setups import Model, Setup, api_key, fingerprint, load_setup
+from bench.twin2k.setups import MissingKey, Model, Setup, api_key, fingerprint, load_setup
 
 BASE = {
     "LLM_API_KEY": "k-main",
@@ -77,3 +77,10 @@ def test_env_setup_boost_without_base_url_uses_openai_default(tmp_path):
     env = _env(LLM_BOOST_API_KEY="k-boost", LLM_BOOST_MODEL_NAME="boost-model")
     s = load_setup("env", tmp_path / "none.json", env=env)
     assert s.reddit.base_url == "https://api.openai.com/v1"
+
+
+def test_missing_key_is_a_runtime_error_naming_the_variable(monkeypatch):
+    monkeypatch.delenv("BENCH_TEST_KEY_NOT_SET", raising=False)
+    with pytest.raises(MissingKey, match="export BENCH_TEST_KEY_NOT_SET"):
+        api_key(Model("http://x/v1", "m", "BENCH_TEST_KEY_NOT_SET", None, None))
+    assert issubclass(MissingKey, RuntimeError)

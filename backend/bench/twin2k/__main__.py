@@ -11,6 +11,11 @@ CROWD_DIR = Path("bench/data/twin2k")
 SEALED_PATH = split.SEALED_PATH
 
 
+def _stopped(e: Exception) -> int:
+    print(f"Stopped: {e}", file=sys.stderr)
+    return 1
+
+
 def crowd_services():
     """The services the personas command uses; None means the real ones. Tests replace this function."""
     return None
@@ -18,10 +23,16 @@ def crowd_services():
 
 def cmd_personas(args: argparse.Namespace) -> int:
     from .crowd import build_crowd
-    from .setups import load_setup
+    from .setups import MissingKey, load_setup
 
-    setup = load_setup(args.setup, path=SETUPS_PATH)
-    path = build_crowd(setup, n=args.n, out_dir=CROWD_DIR, services=crowd_services())
+    try:
+        setup = load_setup(args.setup, path=SETUPS_PATH)
+    except (ValueError, RuntimeError) as e:  # unknown setup, unreadable setups.json
+        return _stopped(e)
+    try:
+        path = build_crowd(setup, n=args.n, out_dir=CROWD_DIR, services=crowd_services())
+    except MissingKey as e:
+        return _stopped(e)
     print(f"Crowd file: {path}")
     return 0
 
@@ -49,9 +60,12 @@ def cmd_run(args: argparse.Namespace) -> int:
     import asyncio
 
     from .runner import RUN_DIR, RunRefused, run
-    from .setups import load_setup
+    from .setups import MissingKey, load_setup
 
-    setups = [load_setup(name, path=SETUPS_PATH) for name in (args.setup or ["env"])]
+    try:
+        setups = [load_setup(name, path=SETUPS_PATH) for name in (args.setup or ["env"])]
+    except (ValueError, RuntimeError) as e:  # unknown setup, unreadable setups.json
+        return _stopped(e)
     crowd = None
     if args.condition != "direct":
         crowd = Path(args.crowd) if args.crowd else default_crowd()
@@ -59,9 +73,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         run_id = asyncio.run(run(args.condition, setups, args.sealed, args.max_cost, args.yes, Path(args.run_dir),
                                  prepared_dir=Path(args.prepared_dir), crowd_path=crowd, resume=args.resume,
                                  sealed_path=SEALED_PATH))
-    except RunRefused as e:
-        print(f"Stopped: {e}", file=sys.stderr)
-        return 1
+    except (RunRefused, MissingKey) as e:
+        return _stopped(e)
     print(f"Run ID: {run_id}")
     return 0
 
@@ -90,7 +103,10 @@ def cmd_check(args: argparse.Namespace) -> int:
     from .check import CheckFailed, CheckRefused, run_check
     from .setups import load_setup
 
-    setup = load_setup(args.setup, path=SETUPS_PATH)
+    try:
+        setup = load_setup(args.setup, path=SETUPS_PATH)
+    except (ValueError, RuntimeError) as e:
+        return _stopped(e)
     try:
         run_id = asyncio.run(run_check(args.base_url, setup, Path(args.run_dir), rounds=args.rounds,
                                        prepared_dir=Path(args.prepared_dir), sealed_path=SEALED_PATH))

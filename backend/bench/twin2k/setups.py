@@ -13,6 +13,10 @@ from pathlib import Path
 from typing import Mapping, Optional
 
 
+class MissingKey(RuntimeError):
+    """An API key the setup names is not in the environment."""
+
+
 @dataclass(frozen=True)
 class Model:
     base_url: str
@@ -115,5 +119,5 @@ def fingerprint(setup: Setup) -> str:
 def api_key(model: Model) -> str:
     key = os.environ.get(model.key_env)
     if not key:
-        raise RuntimeError(f"API key not set: export {model.key_env} (needed for model {model.model!r})")
+        raise MissingKey(f"API key not set: export {model.key_env} (needed for model {model.model!r})")
     return key
