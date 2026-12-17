@@ -12,6 +12,7 @@ from bench.twin2k.prompts import (
     faceless_messages,
     interview_text,
     parse_choice,
+    parse_number,
     parse_percent,
     persona_messages,
     pricing_question,
@@ -231,6 +232,23 @@ def test_parse_choice_prefers_the_longest_label_and_needs_a_boundary():
 ])
 def test_parse_percent(reply, expected):
     assert parse_percent(reply) == expected
+
+
+@pytest.mark.parametrize("reply, expected", [
+    ("About 1,000 feet.", 1000.0),
+    ("1000", 1000.0),
+    ("Question 1: I'd guess 350 feet tall. Redwoods can reach 380 feet.", 350.0),
+    ("**Question 1:** 65 countries, I think.", 65.0),
+    ("I think 12.5 percent", 12.5),
+    ("1,250,000", 1250000.0),
+    ("It is 300 feet, so 300 is my answer.", 300.0),
+    ("Between 200 and 300 feet.", None),
+    ("I have no idea.", None),
+    ("I can't say. Maybe 40?", None),
+    ("1. About 2,000 feet.", 2000.0),
+])
+def test_parse_number(reply, expected):
+    assert parse_number(reply) == expected
 
 
 # --- Hash ---------------------------------------------------------------------------------------------------------

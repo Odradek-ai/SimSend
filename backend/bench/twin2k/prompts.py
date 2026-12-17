@@ -187,6 +187,27 @@ def parse_percent(reply: str) -> float | None:
     return value if 0 <= value <= 100 else None
 
 
+# A number with thousands commas ("1,000") or without; a decimal part is allowed.
+_GROUPED_NUMBER = re.compile(r"-?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?")
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n")
+_LIST_MARKER = re.compile(r"1[.)]\s+")
+
+
+def parse_number(reply: str) -> float | None:
+    """The number in the reply's first sentence, for free-number questions (the anchoring estimates).
+
+    Commas group thousands. None when the first sentence has no number, or two different ones ("200 or 300").
+    A leading "1." list marker (the question's number) is skipped when more digits follow it.
+    """
+    text = _answer(reply)
+    marker = _LIST_MARKER.match(text)
+    if marker and re.search(r"\d", text[marker.end():]):
+        text = text[marker.end():]
+    first = _SENTENCE_END.split(text, maxsplit=1)[0]
+    numbers = {float(n.replace(",", "")) for n in _GROUPED_NUMBER.findall(first)}
+    return numbers.pop() if len(numbers) == 1 else None
+
+
 # --- Hash ---------------------------------------------------------------------------------------------------------
 
 

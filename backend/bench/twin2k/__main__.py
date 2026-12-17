@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 SETUPS_PATH = Path("bench/setups.json")
+CROWD_DIR = Path("bench/data/twin2k")
 
 
 def cmd_personas(args: argparse.Namespace) -> int:
@@ -24,6 +25,37 @@ def cmd_prepare(args: argparse.Namespace) -> int:
     return 0
 
 
+def default_crowd(directory: Path = CROWD_DIR) -> Path:
+    """The only personas-*.jsonl crowd file in directory; stops when there is none or more than one."""
+    found = sorted(Path(directory).glob("personas-*.jsonl"))
+    if not found:
+        raise SystemExit(f"no crowd file (personas-*.jsonl) in {directory}; build one with the personas command")
+    if len(found) > 1:
+        names = ", ".join(p.name for p in found)
+        raise SystemExit(f"several crowd files in {directory} ({names}); pick one with --crowd")
+    return found[0]
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    import asyncio
+
+    from .runner import RUN_DIR, RunRefused, run
+    from .setups import load_setup
+
+    setups = [load_setup(name, path=SETUPS_PATH) for name in (args.setup or ["env"])]
+    crowd = None
+    if args.condition != "direct":
+        crowd = Path(args.crowd) if args.crowd else default_crowd()
+    try:
+        run_id = asyncio.run(run(args.condition, setups, args.sealed, args.max_cost, args.yes, Path(args.run_dir),
+                                 prepared_dir=Path(args.prepared_dir), crowd_path=crowd))
+    except RunRefused as e:
+        print(f"Stopped: {e}", file=sys.stderr)
+        return 1
+    print(f"Run ID: {run_id}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m bench.twin2k")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -37,6 +69,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--data-dir", default="bench/data/twin2k")
     p.add_argument("--out-dir", default="bench/data/twin2k/prepared")
     p.set_defaults(func=cmd_prepare)
+
+    p = sub.add_parser("run", help="ask one condition's questions and write a run file")
+    p.add_argument("--condition", required=True, choices=["crowd", "faceless", "direct"])
+    p.add_argument("--setup", action="append", help="setup name, repeatable (default: env)")
+    p.add_argument("--sealed", action="store_true", help="run the sealed products (once per setup and prompt hash)")
+    p.add_argument("--max-cost", type=float, default=10.0, help="stop above this estimate in EUR unless --yes")
+    p.add_argument("--yes", action="store_true", help="go ahead whatever the estimate")
+    p.add_argument("--crowd", help="crowd file (default: the only personas-*.jsonl in bench/data/twin2k)")
+    p.add_argument("--prepared-dir", default="bench/data/twin2k/prepared")
+    p.add_argument("--run-dir", default="bench/data/twin2k/runs")
+    p.set_defaults(func=cmd_run)
     return parser
 
 

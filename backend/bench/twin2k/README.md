@@ -39,3 +39,9 @@ The files are data: they are parsed with Python's `csv` and `json` modules and n
 Run from `backend/`. More commands are added as the harness grows.
 
 1. `python -m bench.twin2k personas --setup env --n 300` builds (or reuses) the frozen crowd.
+2. `python -m bench.twin2k prepare` reads the downloaded files and writes `bench/data/twin2k/prepared/cells.json`.
+3. `python -m bench.twin2k run --condition crowd|faceless|direct [--setup NAME ...] [--sealed] [--max-cost EUR] [--yes]`
+   asks the questions and writes `bench/data/twin2k/runs/<run-id>.jsonl`. It prints the call count and the
+   estimated cost first, and stops above `--max-cost` (default €10), or when a model has no price, unless `--yes`.
+   A rerun skips answered calls and retries only failed ones. `--sealed` runs the sealed products, once per setup
+   and prompt hash. `--crowd` picks the crowd file when there is more than one.
