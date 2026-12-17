@@ -26,6 +26,26 @@ from ..utils.zep_paging import fetch_all_nodes, fetch_all_edges
 logger = get_logger('mirofish.zep_tools')
 
 
+# Put before every report interview so agents answer in plain text (see ZepToolsService.interview_agents).
+# The Twin-2K-500 benchmark (backend/bench/twin2k) sends the same prefix, so keep it a module constant.
+REPORT_INTERVIEW_PROMPT_PREFIX = (
+    "You are being interviewed. Please draw on your persona, all past memories, and actions "
+    "to answer the following questions directly in plain text.\n"
+    "Response requirements:\n"
+    "1. Answer directly in natural language, do not call any tools\n"
+    "2. Do not return JSON format or tool call format\n"
+    "3. Do not use Markdown headings (e.g., #, ##, ###)\n"
+    "4. Answer each question in order, starting each answer with 'Question X:' (X is the question number)\n"
+    "5. Separate answers to different questions with blank lines\n"
+    "6. Provide substantive content, at least 2-3 sentences per question\n"
+    # Without this, some models (e.g. DeepSeek) answer part of the
+    # interviews in Chinese, and the report quotes them verbatim.
+    "7. Answer in English\n"
+    "8. Base your answers on what you have actually seen and done in the simulation so far; "
+    "if a question asks about something you have not experienced, say so instead of inventing events\n\n"
+)
+
+
 @dataclass
 class SearchResult:
     """Search result"""
@@ -1379,23 +1399,7 @@ Return a JSON-formatted list of sub-queries."""
         combined_prompt = "\n".join([f"{i+1}. {q}" for i, q in enumerate(result.interview_questions)])
         
         # Add optimized prefix to constrain agent response format
-        INTERVIEW_PROMPT_PREFIX = (
-            "You are being interviewed. Please draw on your persona, all past memories, and actions "
-            "to answer the following questions directly in plain text.\n"
-            "Response requirements:\n"
-            "1. Answer directly in natural language, do not call any tools\n"
-            "2. Do not return JSON format or tool call format\n"
-            "3. Do not use Markdown headings (e.g., #, ##, ###)\n"
-            "4. Answer each question in order, starting each answer with 'Question X:' (X is the question number)\n"
-            "5. Separate answers to different questions with blank lines\n"
-            "6. Provide substantive content, at least 2-3 sentences per question\n"
-            # Without this, some models (e.g. DeepSeek) answer part of the
-            # interviews in Chinese, and the report quotes them verbatim.
-            "7. Answer in English\n"
-            "8. Base your answers on what you have actually seen and done in the simulation so far; "
-            "if a question asks about something you have not experienced, say so instead of inventing events\n\n"
-        )
-        optimized_prompt = f"{INTERVIEW_PROMPT_PREFIX}{combined_prompt}"
+        optimized_prompt = f"{REPORT_INTERVIEW_PROMPT_PREFIX}{combined_prompt}"
         
         # Step 4: Call the real interview API (no platform specified, dual-platform simultaneous)
         try:

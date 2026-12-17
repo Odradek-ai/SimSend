@@ -1,0 +1,1 @@
+The question wording in these fixture files follows Twin-2K-500 (Toubia et al., 2025; Hugging Face LLM-Digital-Twin/Twin-2K-500), licensed CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/); the answers are made up for the tests.

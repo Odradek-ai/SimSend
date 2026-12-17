@@ -55,6 +55,8 @@ backend/logs/
 
 # Uploaded files
 backend/uploads/
+backend/bench/setups.json
+backend/bench/data/
 
 # Docker data
 data/
