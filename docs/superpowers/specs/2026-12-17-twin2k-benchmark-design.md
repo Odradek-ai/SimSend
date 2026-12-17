@@ -220,7 +220,7 @@ real runs may differ by about that much.
 
 Raw results go to `backend/bench/data/twin2k/runs/<run-id>.jsonl`: one line per call, with the condition, setup,
 crowd file, question and cell, platform, the parsed answer, the raw reply, tokens if returned, and a hash of the
-prompt. A Markdown report goes to `backend/bench/twin2k/reports/<date>-<setup>.md`.
+prompt. A Markdown report goes to `backend/bench/data/twin2k/reports/<date>-<HHMMSS>-<setup>.md` (git-ignored; never overwritten).
 
 Pricing, per condition, development and sealed reported separately:
 
