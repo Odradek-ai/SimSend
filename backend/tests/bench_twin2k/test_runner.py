@@ -18,6 +18,7 @@ from bench.twin2k.runner import (
     estimate_cost,
     experiment_arm_for,
     plan_calls,
+    planned_keys,
     platform_for,
     price_indices,
     price_slots,
@@ -324,6 +325,24 @@ def test_direct_on_both_models_when_they_differ(env):
     assert Counter(line["requested_model"] for line in lines) == {"small-model": 33, "bigger-model": 33}
     assert all(line["status"] == "ok" and line["answer"] == 35.0 for line in lines)
     assert all(line["persona_id"] is None and line["crowd_hash"] is None for line in lines)
+
+
+@pytest.mark.parametrize("sealed", [False, True])
+def test_planned_keys_match_plan_calls(env, sealed):
+    """The report counts a sealed run's planned calls with planned_keys, without building the messages."""
+    from bench.twin2k.crowd import load_crowd
+    ds = load_prepared(env.prepared)
+    if sealed:
+        ds = replace(ds, experiments=[])
+    crowd, products = load_crowd(env.crowd), SEALED if sealed else DEV
+    for condition in ("crowd", "faceless"):
+        assert planned_keys(condition, ds, crowd, products) == {
+            c.key for c in plan_calls(condition, ds, crowd, products, _setup())}
+    assert planned_keys("direct", ds, [], products) == {c.key for c in plan_calls("direct", ds, [], products,
+                                                                                   _setup())}
+    differ = _setup(reddit=_model("bigger-model"))
+    assert planned_keys("direct", ds, [], products, direct_roles=("twitter", "reddit")) == {
+        c.key for c in plan_calls("direct", ds, [], products, differ)}
 
 
 def test_estimate_cost_chars_over_four_and_fixed_output():

@@ -10,7 +10,7 @@ Numbers are fractions inside and percentage points in the report. Nothing here c
 import json
 import re
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse
@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 from . import stats
 from .crowd import _age_band
 from .data import Dataset
-from .runner import read_lines_of
+from .runner import DONE, planned_keys, read_lines_of
 from .split import SEALED_PATH, load_prepared
 
 PREPARED_DIR = Path("bench/data/twin2k/prepared")
@@ -317,6 +317,52 @@ def _entity_of(crowd_dir: Path, crowd_hash: str | None) -> dict[int, str] | None
     return entity_map(rows) if rows is not None else None
 
 
+def _completeness(g: Group, dataset: Dataset, sealed: list[str], crowd_dir: Path) -> tuple[int | None, int]:
+    """(planned, answered) calls of a sealed run group. Planned: what the runner plans for it (its crowd, the sealed
+    products, no experiments); None when its crowd file is missing. Answered: planned keys whose last line is ok or
+    unreadable. A `direct` run counts the Reddit model's calls only when it has Reddit lines."""
+    if g.condition == "direct":
+        crowd, roles = [], ("twitter",) + (("reddit",) if any(x.get("model_role") == "reddit"
+                                                              for x in g.lines) else ())
+    elif g.condition in CONDITION_ORDER:
+        crowd, roles = (_crowd_files(crowd_dir, g.crowd_hash)[0] if g.crowd_hash else None), ("twitter",)
+    else:
+        crowd, roles = None, ()
+    if crowd is None:
+        return None, sum(1 for x in g.lines if x.get("status") in DONE)
+    planned = planned_keys(g.condition, replace(dataset, experiments=[]), crowd, sealed, roles)
+    return len(planned), sum(1 for x in g.lines if x.get("key") in planned and x.get("status") in DONE)
+
+
+def _complete(counts: tuple[int | None, int]) -> bool:
+    planned, answered = counts
+    return planned is not None and answered >= planned
+
+
+def _completeness_table(groups: list[Group], dataset: Dataset, sealed: list[str], crowd_dir: Path) -> list[str]:
+    rows = [g for g in groups if g.sealed and g.condition in CONDITION_ORDER]
+    if not rows:
+        return []
+    out = ["### Sealed runs: planned against answered", "",
+           "Answered: planned calls whose last line is ok or unreadable (errors and calls with no line are not). A "
+           "sealed run is read for the verdict only once every planned call is answered; an interrupted one is "
+           "finished with `--resume`.", "",
+           "| Run group | Run files | Planned | Answered | Status |", "|---|---|---:|---:|---|"]
+    for g in rows:
+        planned, answered = _completeness(g, dataset, sealed, crowd_dir)
+        status = "complete" if _complete((planned, answered)) else "**incomplete**"
+        shown = "unknown (crowd file missing)" if planned is None else str(planned)
+        out.append(f"| {g.label} | {', '.join(g.run_ids)} | {shown} | {answered} | {status} |")
+    return out + [""]
+
+
+def _resume_hint(g: Group, counts: tuple[int | None, int]) -> str:
+    planned, answered = counts
+    crowd = " with the same `--crowd` file" if g.crowd_hash else ""
+    return (f"The sealed `{g.condition}` run has answered {answered} of {planned} planned calls: finish it with "
+            f"`run --condition {g.condition} --setup {g.setup} --sealed --resume {g.run_ids[0]}`{crowd}.")
+
+
 def _first(groups: list[Group]) -> Group | None:
     return min(groups, key=lambda g: (g.first_date, g.run_ids[0]), default=None)
 
@@ -324,6 +370,7 @@ def _first(groups: list[Group]) -> Group | None:
 def _verdict_section(selected: list[Group], everything: list[Group], dataset: Dataset, sealed: list[str],
                      crowd_dir: Path, b: int) -> list[str]:
     out = ["## Verdict", ""]
+    out += _completeness_table(selected, dataset, sealed, crowd_dir)
     rule = ("The verdict is read on the first sealed `crowd` run and the first sealed `direct` run (by date) of the "
             "same setup and prompt hash: `crowd` adds value if its sealed MAE is lower than `direct`'s and the 95% "
             "paired bootstrap interval of the difference (resampling products and the crowd's entities) "
@@ -348,6 +395,14 @@ def _verdict_section(selected: list[Group], everything: list[Group], dataset: Da
         if entity_of is None:
             out += [f"No verdict for setup {name}: the crowd file `personas-{crowd.crowd_hash}.jsonl` is not in "
                     f"`{crowd_dir}`, so the entities cannot be resampled.", ""]
+            continue
+        unfinished = [(g, c) for g in (crowd, direct) for c in [_completeness(g, dataset, sealed, crowd_dir)]
+                      if not _complete(c)]
+        if unfinished:
+            out += [f"Setup {name}, prompt hash `{ph}`. Read on {', '.join(crowd.run_ids)} (crowd) and "
+                    f"{', '.join(direct.run_ids)} (direct).", "", "**Verdict incomplete — finish with --resume.** "
+                    "The verdict is read only on complete sealed runs. "
+                    + " ".join(_resume_hint(g, c) for g, c in unfinished), ""]
             continue
         direct_lines = [x for x in direct.lines if x.get("model_role") == "twitter"]
         s_crowd = stats.score_pricing(real, stats.sim_cells(crowd.lines, "crowd"), sealed)

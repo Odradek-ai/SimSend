@@ -200,6 +200,21 @@ def plan_calls(condition: str, dataset: Dataset, crowd: list[dict], products: li
     return CONDITIONS[condition](dataset, crowd, products, setup)
 
 
+def planned_keys(condition: str, dataset: Dataset, crowd: list[dict], products: list[str],
+                 direct_roles: tuple[str, ...] = ("twitter",)) -> set[str]:
+    """The keys plan_calls would give, without building any message (the report counts a run's planned calls).
+    `direct` has no setup here: direct_roles says which model roles it ran on."""
+    if condition not in CONDITIONS:
+        raise ValueError(f"unknown condition {condition!r} (expected one of {', '.join(CONDITIONS)})")
+    if condition == "direct":
+        return {f"direct:{c.product_id}:{c.price_index}:{role}" for role in direct_roles for c in dataset.cells
+                if c.wave == PRICE_WAVE and c.product_id in set(products)}
+    questions = _questions(dataset, crowd, products)
+    if condition == "faceless":
+        return {key for _pid, key, _pk, _text, _meta in questions}
+    return {f"{key}:{platform_for(pid, platform_key)}" for pid, key, platform_key, _text, _meta in questions}
+
+
 def _model(setup: Setup, role: str) -> Model:
     return setup.twitter if role == "twitter" else setup.reddit
 

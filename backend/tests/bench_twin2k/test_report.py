@@ -1,6 +1,7 @@
 """The Markdown report, from fake run files written with the runner's line fields. No model is called."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -66,10 +67,32 @@ def _base(run_id, condition, sealed, returned="small-2501", requested="small-lat
             "date": date or f"2026-12-{17 if not sealed else 18}T10:00:00+00:00"}
 
 
+def _sealed_keys(run_dir: Path, condition: str) -> list[str]:
+    """The keys the runner plans for a sealed crowd-side run of the fixture crowd (env puts prepared/ and crowds/
+    next to runs/)."""
+    from bench.twin2k.crowd import load_crowd
+    from bench.twin2k.runner import planned_keys
+    from bench.twin2k.split import load_prepared
+
+    ds = replace(load_prepared(run_dir.parent / "prepared"), experiments=[])
+    rows = load_crowd(run_dir.parent / "crowds" / f"personas-{CROWD_HASH}.jsonl")
+    return sorted(planned_keys(condition, ds, rows, SEALED))
+
+
 def _write_run(run_dir: Path, run_id: str, condition: str, sealed: bool, **kw) -> None:
     products = SEALED if sealed else DEV
     lines = []
-    if condition == "direct":
+    if condition != "direct" and sealed:
+        # As the runner plans them: 3 seeded prices per persona and product, one seeded platform per call.
+        for key in _sealed_keys(run_dir, condition):
+            pid, p, i = int(key.split(":")[0]), key.split(":")[1], int(key.split(":")[2])
+            platform = key.split(":")[3] if condition == "crowd" else "twitter"
+            yes = (pid + i) % 3 != 0
+            lines.append({**_base(run_id, condition, sealed, **kw), "key": key, "persona_id": pid, "product_id": p,
+                          "price_index": i, "price": 1.0, "experiment": None, "arm": None, "platform": platform,
+                          "model_role": platform, "answer": YES if yes else NO, "raw": "x", "status": "ok"})
+        lines[0] = {**lines[0], "answer": None, "status": "unreadable"}
+    elif condition == "direct":
         for p in products:
             for i in range(11):
                 lines.append({**_base(run_id, condition, sealed, **kw), "key": f"direct:{p}:{i}:twitter",
@@ -166,6 +189,53 @@ def test_report_verdict_for_sealed_pair(env):
     assert "95%" in verdict
     assert "20261218T100000Z-crowd-sealed" in verdict and "20261218T110000Z-direct-sealed" in verdict
     assert "basic bootstrap interval" in verdict and "not used for the verdict" in verdict
+
+
+def _drop_lines(run_dir: Path, run_id: str, keep: int, error: int = 0) -> None:
+    """As if the run had been stopped: keep the first `keep` lines, and turn the first `error` of them into
+    errors."""
+    path = run_dir / f"{run_id}.jsonl"
+    lines = [json.loads(x) for x in path.read_text().splitlines()][:keep]
+    for x in lines[:error]:
+        x.update(status="error", answer=None, error="timeout")
+    path.write_text("".join(json.dumps(x) + "\n" for x in lines))
+
+
+def test_report_shows_planned_against_answered_for_sealed_runs(env):
+    _write_run(env["run_dir"], "20261218T100000Z-crowd-sealed", "crowd", True)
+    _write_run(env["run_dir"], "20261218T110000Z-direct-sealed", "direct", True)
+    text = _report(env, ["20261218T100000Z-crowd-sealed", "20261218T110000Z-direct-sealed"])
+    verdict = text.split("## Verdict")[1].split("\n## ")[0]
+    planned = N_PERSONAS * len(SEALED) * 3
+    assert f"| crowd sealed on prod | 20261218T100000Z-crowd-sealed | {planned} | {planned} | complete |" in verdict
+    assert f"| direct sealed on prod | 20261218T110000Z-direct-sealed | {len(SEALED) * 11} | {len(SEALED) * 11} | " \
+           "complete |" in verdict
+    assert "**Verdict: crowd" in verdict and "incomplete" not in verdict.lower()
+
+
+@pytest.mark.parametrize("keep, error", [(20, 0), (36, 3)])
+def test_incomplete_sealed_run_gets_no_verdict(env, keep, error):
+    _write_run(env["run_dir"], "20261218T100000Z-crowd-sealed", "crowd", True)
+    _write_run(env["run_dir"], "20261218T110000Z-direct-sealed", "direct", True)
+    _drop_lines(env["run_dir"], "20261218T100000Z-crowd-sealed", keep, error)
+    text = _report(env, ["20261218T100000Z-crowd-sealed", "20261218T110000Z-direct-sealed"])
+    verdict = text.split("## Verdict")[1].split("\n## ")[0]
+    planned = N_PERSONAS * len(SEALED) * 3
+    assert f"| crowd sealed on prod | 20261218T100000Z-crowd-sealed | {planned} | {keep - error} | " \
+           "**incomplete** |" in verdict
+    assert "**Verdict incomplete — finish with --resume.**" in verdict
+    assert "--resume 20261218T100000Z-crowd-sealed" in verdict
+    assert "**Verdict:" not in text and "Difference crowd" not in verdict
+
+
+def test_incomplete_direct_run_also_stops_the_verdict(env):
+    _write_run(env["run_dir"], "20261218T100000Z-crowd-sealed", "crowd", True)
+    _write_run(env["run_dir"], "20261218T110000Z-direct-sealed", "direct", True)
+    _drop_lines(env["run_dir"], "20261218T110000Z-direct-sealed", 10)
+    text = _report(env, ["20261218T100000Z-crowd-sealed", "20261218T110000Z-direct-sealed"])
+    verdict = text.split("## Verdict")[1].split("\n## ")[0]
+    assert "**Verdict incomplete — finish with --resume.**" in verdict
+    assert "--resume 20261218T110000Z-direct-sealed" in verdict and "**Verdict:" not in text
 
 
 def test_report_pools_lines_of_the_same_run_group(env):
