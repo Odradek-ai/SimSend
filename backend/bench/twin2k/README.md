@@ -87,28 +87,40 @@ them is the owner's step; the files are CC BY 4.0, attribution below.)
 
 Writes `bench/data/twin2k/prepared/cells.json`, prints the counts, and writes `sealed.json` once. Cost: nothing.
 
-### 3. Build the frozen crowd
+### 3. A quick local check
 
-`export ZEP_API_KEY=...` first (the key is typed into your own shell, never into a file), and export the key named
-by the persona model's `key_env`. Then:
+The crowd files live side by side in `bench/data/twin2k/`, and `run` stops when there is more than one, so every
+`run` command below names its crowd with `--crowd`. Each `personas` command prints a line `Crowd file: <path>`;
+copy that path and paste it where the commands say SMALL_CROWD or BIG_CROWD.
+
+`export ZEP_API_KEY=...` and `export OLLAMA_API_KEY=...` first (typed into your own shell, never into a file;
+any value works for a local model). Then:
+
+`python -m bench.twin2k personas --setup local --n 20`
+
+Copy the path from the `Crowd file:` line (call it SMALL_CROWD), then:
+
+`python -m bench.twin2k run --condition crowd --setup local --yes --crowd SMALL_CROWD`
+
+Cost: nothing (local model). It shows that the pipeline works before money is spent.
+
+### 4. The full development run on mistral-prod
+
+`export LLM_API_KEY=...` (the Mistral key; `mistral-prod` reads it) and keep `ZEP_API_KEY` exported. Then build the
+frozen crowd:
 
 `python -m bench.twin2k personas --setup mistral-prod --n 300`
 
 Cost: about 300 persona-maker calls plus one Zep graph build. The crowd is frozen to a file, so this is done once;
-a rerun reuses it.
+a rerun reuses it. Copy the path from its `Crowd file:` line (call it BIG_CROWD). Then:
 
-### 4. A quick local check
+`python -m bench.twin2k run --condition crowd --setup mistral-prod --yes --crowd BIG_CROWD`
 
-`python -m bench.twin2k run --condition crowd --setup local --yes`
+`python -m bench.twin2k run --condition faceless --setup mistral-prod --yes --crowd BIG_CROWD`
 
-Use a small crowd for this look: `python -m bench.twin2k personas --setup local --n 20` first, and give that file to
-`run` with `--crowd`. Cost: nothing (local model). It shows that the pipeline works before money is spent.
+`python -m bench.twin2k run --condition direct --setup mistral-prod --yes`
 
-### 5. The full development run on mistral-prod
-
-`python -m bench.twin2k run --condition crowd --setup mistral-prod --yes`
-
-Then the same with `--condition faceless` and `--condition direct`.
+(`direct` uses no crowd.)
 
 | Run | Calls | Tokens | Cost |
 |---|---|---|---|
@@ -116,22 +128,22 @@ Then the same with `--condition faceless` and `--condition direct`.
 | `faceless` | about the same as `crowd` | about the same | about the same as `crowd` |
 | `direct` | a few hundred | small | cents |
 
-A rerun skips answered calls and retries only the failed ones.
+`personas` costs about 300 persona-maker calls plus the Zep graph build. A rerun of `run` skips answered calls and
+retries only the failed ones.
 
-### 6. The sealed run (once)
+### 5. The sealed run (once)
 
-`python -m bench.twin2k run --condition crowd --setup mistral-prod --sealed --yes`
+`python -m bench.twin2k run --condition crowd --setup mistral-prod --sealed --yes --crowd BIG_CROWD`
 
 `python -m bench.twin2k run --condition direct --setup mistral-prod --sealed --yes`
 
 Only after the development results are read and the prompts are settled. A sealed run can be done **once per setup
-and prompt**; a second one is refused. If a sealed run is interrupted, continue it with
-`python -m bench.twin2k run --condition crowd --setup mistral-prod --sealed --yes --resume RUN_ID`
-(the run ID is printed as `Run ID:` at the end of a run and is the file name under `bench/data/twin2k/runs/`). Cost: about 12/28 of the
-corresponding development run (12 sealed products against 28 development ones), roughly 43 percent.
+and prompt**; a second one is refused. If a sealed run is interrupted, continue it by adding `--resume RUN_ID` to
+the same command, replacing RUN_ID with the run ID that `run` printed on its `Run ID:` line (it is also the file
+name under `bench/data/twin2k/runs/`). Cost: about 12/28 of the corresponding development run (12 sealed products
+against 28 development ones), roughly 43 percent.
 
-### 7. The check with a local SimSend
-
+### 6. The check with a local SimSend
 Start SimSend locally with Docker and use the models it runs. `check` must use `--setup env`, so its after-side
 lines carry the real models of the local instance (a named setup would label them with models that may not be the
 ones that ran):
@@ -140,7 +152,7 @@ ones that ran):
 
 Cost: about EUR 3 and 210 Zep credits for 5 runs.
 
-### 8. The report
+### 7. The report
 
 `python -m bench.twin2k report`
 
@@ -149,5 +161,6 @@ Writes `bench/data/twin2k/reports/<date>-<setup>.md`. The verdict section appear
 
 ## Attribution
 
-Twin-2K-500: Toubia et al., 2025, Hugging Face dataset `LLM-Digital-Twin/Twin-2K-500`, licensed CC BY 4.0. Every
-report repeats this line.
+Data: Twin-2K-500 (Toubia et al., 2025), Hugging Face LLM-Digital-Twin/Twin-2K-500, licensed CC BY 4.0.
+
+Every report repeats this line.
