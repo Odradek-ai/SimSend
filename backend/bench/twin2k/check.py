@@ -372,6 +372,7 @@ async def run_check(base_url: str, setup: Setup, run_dir: Path = RUN_DIR, rounds
             for agent_id, profile in enumerate(reddit):
                 if profile.get("gender") not in INDIVIDUAL_GENDERS:
                     continue
+                # The agent ID is the slot: consecutive agents walk through the 11 prices.
                 index = price_indices(agent_id, positions[product.id], 1)[0]
                 price = prices[(product.id, index)]
                 platform = platform_for(agent_id, f"{product.id}:{index}")

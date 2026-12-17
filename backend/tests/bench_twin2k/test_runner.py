@@ -20,6 +20,7 @@ from bench.twin2k.runner import (
     plan_calls,
     platform_for,
     price_indices,
+    price_slots,
     read_lines,
     run,
 )
@@ -187,6 +188,47 @@ def test_price_indices_are_distinct_per_persona_and_follow_the_formula():
     assert price_indices(4, 2, k=1) == [(12 + 14) % 11]
 
 
+def _round_robin_crowd(n: int, n_entities: int) -> list[dict]:
+    """Personas spread over entities the way crowd.build_crowd does it: persona i belongs to entity i % E."""
+    return [{"persona_id": pid, "entity_uuid": f"e{pid % n_entities}", "profile": _profile(pid)} for pid in range(n)]
+
+
+@pytest.mark.parametrize("n_entities", range(5, 26))
+def test_every_entity_sees_every_price_and_prices_stay_even(n_entities):
+    crowd = _round_robin_crowd(300, n_entities)
+    slots = price_slots(crowd)
+    assert sorted(slots.values()) == list(range(300))
+    for pos in range(40):
+        seen: dict[str, set[int]] = {}
+        counts = Counter()
+        for r in crowd:
+            indices = price_indices(slots[r["persona_id"]], pos)
+            seen.setdefault(r["entity_uuid"], set()).update(indices)
+            counts.update(indices)
+        assert all(points == set(range(11)) for points in seen.values()), (n_entities, pos)
+        assert set(counts) == set(range(11)) and max(counts.values()) - min(counts.values()) <= 1
+
+
+@pytest.mark.parametrize("n_entities", [11, 22])
+def test_planned_calls_cover_every_price_per_entity(env, n_entities):
+    """E a multiple of 11 used to lock each entity to 3 of the 11 prices."""
+    crowd = _round_robin_crowd(300, n_entities)
+    calls = plan_calls("faceless", load_prepared(env.prepared), crowd, DEV, _setup())
+    entity = {r["persona_id"]: r["entity_uuid"] for r in crowd}
+    seen: dict[tuple[str, str], set[int]] = {}
+    for c in calls:
+        if c.meta["product_id"]:
+            seen.setdefault((entity[c.meta["persona_id"]], c.meta["product_id"]), set()).add(c.meta["price_index"])
+    assert len(seen) == n_entities * len(DEV)
+    assert all(points == set(range(11)) for points in seen.values())
+
+
+def test_price_slots_order_by_entity_then_persona():
+    crowd = [{"persona_id": pid, "entity_uuid": f"e{pid % 3}"} for pid in range(7)]
+    # e0: 0, 3, 6; e1: 1, 4; e2: 2, 5
+    assert price_slots(crowd) == {0: 0, 3: 1, 6: 2, 1: 3, 4: 4, 2: 5, 5: 6}
+
+
 def test_platform_split_is_roughly_even_and_stable():
     picks = [platform_for(pid, f"loop{p:02d}:{i}") for pid in range(300) for p in range(1, 5) for i in range(3)]
     assert set(picks) == {"twitter", "reddit"}
@@ -239,8 +281,10 @@ def test_crowd_plan_counts_platforms_and_wave(env):
         assert c.meta["price"] == price
         shown = layout.FREE_PRICE if price == 0 else f"${price:.2f}"
         assert f"The product is priced at: {shown}." in _user_text(c.messages)
+    slots = price_slots(load_crowd(env.crowd))
     for c in pricing:
-        assert c.meta["price_index"] in price_indices(c.meta["persona_id"], PRODUCTS.index(c.meta["product_id"]))
+        assert c.meta["price_index"] in price_indices(slots[c.meta["persona_id"]],
+                                                      PRODUCTS.index(c.meta["product_id"]))
     # The persona's system message (OASIS's) is sent, with the interview text last.
     first = calls[0]
     assert [m["role"] for m in first.messages] == ["system", "system", "user"]

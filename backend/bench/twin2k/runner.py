@@ -52,9 +52,27 @@ def _hash_int(text: str) -> int:
     return int(hashlib.sha256(text.encode()).hexdigest(), 16)
 
 
-def price_indices(persona_id: int, product_pos: int, k: int = PRICES_PER_PRODUCT) -> list[int]:
-    """The price points one persona is asked for one product. Any 11 consecutive personas cover each point k times."""
-    return [(3 * persona_id + j + 7 * product_pos) % N_PRICES for j in range(k)]
+def price_slots(crowd: list[dict]) -> dict[int, int]:
+    """persona_id -> slot: the persona's position in the crowd ordered by entity, then by persona ID.
+
+    Entities come in the order of their first persona. So an entity's personas hold consecutive slots, their rank
+    within the entity sets the price offset, and every entity with at least 4 personas sees all 11 prices of every
+    product, whatever the number of entities (persona_id alone locked each entity to 3 prices when that number was
+    a multiple of 11). The whole crowd holds slots 0..N-1, so each price is asked equally often, within one.
+    """
+    first: dict[str, int] = {}
+    for r in sorted(crowd, key=lambda r: r["persona_id"]):
+        first.setdefault(str(r.get("entity_uuid", f"persona:{r['persona_id']}")), len(first))
+    ordered = sorted(crowd, key=lambda r: (first[str(r.get("entity_uuid", f"persona:{r['persona_id']}"))],
+                                           r["persona_id"]))
+    return {r["persona_id"]: slot for slot, r in enumerate(ordered)}
+
+
+def price_indices(slot: int, product_pos: int, k: int = PRICES_PER_PRODUCT) -> list[int]:
+    """The price points asked in one slot for one product. Any 11 consecutive slots cover each point k times.
+
+    The crowd conditions pass the persona's price_slots slot; the pipeline check passes the agent ID."""
+    return [(3 * slot + j + 7 * product_pos) % N_PRICES for j in range(k)]
 
 
 def platform_for(persona_id: int, key: str) -> str:
@@ -95,12 +113,13 @@ def _questions(dataset: Dataset, crowd: list[dict], products: list[str]):
     by_id = {p.id: p for p in dataset.products}
     positions = {pid: pos for pos, pid in enumerate(sorted(by_id))}
     prices = _prices(dataset)
+    slots = price_slots(crowd)
     texts: dict[tuple[str, int], str] = {}
     for record in crowd:
         pid = record["persona_id"]
         for product_id in sorted(products):
             product = by_id[product_id]
-            for index in price_indices(pid, positions[product_id]):
+            for index in price_indices(slots[pid], positions[product_id]):
                 price = prices[(product_id, index)]
                 if (product_id, index) not in texts:
                     texts[(product_id, index)] = prompts.interview_text(
