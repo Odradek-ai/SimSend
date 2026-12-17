@@ -7,7 +7,8 @@ import pytest
 
 from bench.twin2k import layout
 from bench.twin2k.__main__ import build_parser
-from bench.twin2k.report import ATTRIBUTION, REAL_SAMPLE, build_report, crowd_adds_value, default_run_ids
+from bench.twin2k.report import (ATTRIBUTION, REAL_SAMPLE, build_report, crowd_adds_value, default_run_ids,
+                                 verdict_head)
 
 YES, NO = layout.YES_LABEL, layout.NO_LABEL
 PRODUCTS = ["loop01", "loop02", "loop03", "loop04"]
@@ -164,6 +165,7 @@ def test_report_verdict_for_sealed_pair(env):
     assert "**Verdict: crowd adds value" in verdict or "**Verdict: crowd does not add value" in verdict
     assert "95%" in verdict
     assert "20261218T100000Z-crowd-sealed" in verdict and "20261218T110000Z-direct-sealed" in verdict
+    assert "basic bootstrap interval" in verdict and "not used for the verdict" in verdict
 
 
 def test_report_pools_lines_of_the_same_run_group(env):
@@ -206,3 +208,14 @@ def test_verdict_rule():
     assert crowd_adds_value(-0.05, -0.08, 0.01) is False  # interval includes 0
     assert crowd_adds_value(0.05, 0.01, 0.08) is False  # crowd worse, interval excludes 0
     assert crowd_adds_value(-0.05, -0.08, 0.0) is False  # touching 0 does not exclude it
+
+
+def test_verdict_head_messages():
+    assert verdict_head(True, -0.05, -0.08, -0.01) == "**Verdict: crowd adds value.**"
+    assert "Its MAE is not lower" in verdict_head(False, -0.05, -0.08, -0.01)
+    # Lower over its own cells, but not on the cells both answered: its own message, not "not lower".
+    paired_worse = verdict_head(True, 0.01, -0.02, 0.04)
+    assert "does not add value" in paired_worse
+    assert "Its MAE is not lower" not in paired_worse
+    assert "different cells" in paired_worse
+    assert "could be noise" in verdict_head(True, -0.05, -0.08, 0.01)

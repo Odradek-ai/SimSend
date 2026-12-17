@@ -42,10 +42,11 @@ def _binomial(rng: random.Random, n: int, p: float) -> int:
 def sample_floor(real: list[Cell], n_sim_per_cell: dict[tuple[str, int], int], b: int = 2000,
                  seed: int = 20261217) -> float:
     """The MAE two perfect samplers would still show: a simulated crowd of n_sim answers per cell against the
-    real n_real answers, both drawn from the real share p. Mean over cells, then over b draws."""
+    real n_real answers, both drawn from the real share p. Mean over cells, then over b draws. Only wave 1-3 cells
+    are used, as in the score: wave 4 cells passed in are ignored."""
     rng = random.Random(seed)
     usable = [(c, n_sim_per_cell[(c.product_id, c.price_index)]) for c in real
-              if c.share is not None and (c.product_id, c.price_index) in n_sim_per_cell]
+              if c.wave == SCORE_WAVE and c.share is not None and (c.product_id, c.price_index) in n_sim_per_cell]
     if not usable:
         raise ValueError("no cells with both a real share and a simulated sample size")
     totals = []
@@ -310,6 +311,12 @@ def bootstrap_diff(real: list[Cell], lines_a: list[dict], lines_b: list[dict], p
         raise ValueError("no bootstrap draw had a cell answered by both sides")
     draws.sort()
     return diff, _percentile(draws, 0.025), _percentile(draws, 0.975)
+
+
+def basic_interval(diff: float, low: float, high: float) -> tuple[float, float]:
+    """The basic (reverse percentile) bootstrap interval, (2 * diff - high, 2 * diff - low), from bootstrap_diff's
+    result. Information only: the verdict uses the percentile interval."""
+    return 2 * diff - high, 2 * diff - low
 
 
 # --- Experiments --------------------------------------------------------------------------------------------------

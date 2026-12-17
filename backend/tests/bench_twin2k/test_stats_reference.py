@@ -28,3 +28,10 @@ def test_floor_shrinks_with_bigger_samples():
     big = sample_floor(real, {("p", i): 400 for i in range(5)}, b=200)
     assert big < small
     assert big == sample_floor(real, {("p", i): 400 for i in range(5)}, b=200)
+
+
+def test_floor_ignores_wave4_cells():
+    real = [Cell("p", i, float(i), "w1_3", 10 + i, 20 - i) for i in range(5)]
+    n_sim = {("p", i): 30 for i in range(5)}
+    with_w4 = real + [Cell("p", i, float(i), "w4", 29, 1) for i in range(5)]  # a very different share
+    assert sample_floor(with_w4, n_sim, b=100) == sample_floor(real, n_sim, b=100)

@@ -4,7 +4,7 @@ import pytest
 
 from bench.twin2k import layout
 from bench.twin2k.data import Arm, Cell, Dataset, Experiment
-from bench.twin2k.stats import bootstrap_diff, experiment_effects, final_lines, score_pricing, sim_cells
+from bench.twin2k.stats import basic_interval, bootstrap_diff, experiment_effects, final_lines, score_pricing, sim_cells
 
 YES, NO = layout.YES_LABEL, layout.NO_LABEL
 
@@ -262,3 +262,16 @@ def test_experiment_effect_missing_simulated_arm():
     lines = [_exp_line(1, "framing", "gain", FRAMING_OPTIONS[0])]
     f = {e["id"]: e for e in experiment_effects(ds, lines, "crowd")}["framing"]
     assert f["sim"] is None and f["direction_match"] is None and f["size_ratio"] is None
+
+
+def test_basic_interval_hand_case():
+    # Two products, one cell each; two entities. Done by hand with the same seed (see the task 7 report): the five
+    # draws are 0.25, 0.8, 0.25, 0.8, 0.25, so the percentile interval is (0.25, 0.8) around diff 0.25, and the
+    # basic interval is (2 * 0.25 - 0.8, 2 * 0.25 - 0.25) = (-0.3, 0.25).
+    real = [Cell("A", 0, 0.0, "w1_3", 5, 5), Cell("B", 0, 0.0, "w1_3", 2, 8)]
+    crowd = [_line(persona_id=0, product_id="A", answer=YES), _line(persona_id=1, product_id="A", answer=NO),
+             _line(persona_id=0, product_id="B", answer=YES), _line(persona_id=1, product_id="B", answer=YES)]
+    direct = [_direct_line("A", 0, 80.0), _direct_line("B", 0, 20.0)]
+    diff, low, high = bootstrap_diff(real, crowd, direct, ["A", "B"], {0: "e0", 1: "e1"}, b=5)
+    assert (diff, low, high) == pytest.approx((0.25, 0.25, 0.8))
+    assert basic_interval(diff, low, high) == pytest.approx((-0.3, 0.25))

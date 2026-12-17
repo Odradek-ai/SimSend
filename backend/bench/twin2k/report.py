@@ -111,6 +111,20 @@ def crowd_adds_value(diff: float, low: float, high: float) -> bool:
     return diff < 0 and high < 0
 
 
+def verdict_head(lower: bool, diff: float, low: float, high: float) -> str:
+    """The verdict line. `lower`: crowd's sealed MAE (each condition on its own answered cells) is below direct's;
+    diff, low, high: bootstrap_diff of crowd minus direct on the cells both answered."""
+    if lower and crowd_adds_value(diff, low, high):
+        return "**Verdict: crowd adds value.**"
+    if not lower:
+        return "**Verdict: crowd does not add value.** Its MAE is not lower than `direct`'s."
+    if diff >= 0:
+        return ("**Verdict: crowd does not add value.** Its MAE is lower over the cells it answered, but on the cells "
+                "both conditions answered it is not lower than `direct`'s: the two runs answered different cells.")
+    return ("**Verdict: crowd does not add value.** Its MAE is lower, but the 95% interval of the difference does not "
+            "lie wholly below 0, so the difference could be noise.")
+
+
 # --- Formatting ---------------------------------------------------------------------------------------------------
 
 
@@ -340,20 +354,19 @@ def _verdict_section(selected: list[Group], everything: list[Group], dataset: Da
         s_direct = stats.score_pricing(real, stats.sim_cells(direct_lines, "direct"), sealed)
         diff, low, high = stats.bootstrap_diff(real, crowd.lines, direct_lines, sealed, entity_of, b=b, seed=SEED)
         lower = s_crowd["mae"] is not None and s_direct["mae"] is not None and s_crowd["mae"] < s_direct["mae"]
-        if lower and crowd_adds_value(diff, low, high):
-            head = "**Verdict: crowd adds value.**"
-        elif not lower or diff >= 0:
-            head = "**Verdict: crowd does not add value.** Its MAE is not lower than `direct`'s."
-        else:
-            head = ("**Verdict: crowd does not add value.** Its MAE is lower, but the 95% interval of the difference "
-                    "does not lie wholly below 0, so the difference could be noise.")
+        head = verdict_head(lower, diff, low, high)
+        basic_low, basic_high = stats.basic_interval(diff, low, high)
         out += [f"Setup {name}, prompt hash `{ph}`. Read on {', '.join(crowd.run_ids)} (crowd) and "
                 f"{', '.join(direct.run_ids)} (direct).", "", head, "",
                 f"- Sealed MAE: crowd {_pts(s_crowd['mae'])} pts over {s_crowd['cells_used']} cells, direct "
                 f"{_pts(s_direct['mae'])} pts over {s_direct['cells_used']} cells ({len(sealed)} products).",
                 f"- Difference crowd − direct on the cells both answered: {_pts(diff, True)} pts, 95% interval "
                 f"{_pts(low, True)} to {_pts(high, True)} ({b} paired bootstrap draws resampling products and "
-                f"entities, seed {SEED}).", ""]
+                f"entities, seed {SEED}).",
+                f"- For information only, not used for the verdict: the basic bootstrap interval is "
+                f"{_pts(basic_low, True)} to {_pts(basic_high, True)}. The percentile interval above leans against "
+                "the crowd, because only the crowd's side is resampled by entity and that extra spread raises its "
+                "error in the draws.", ""]
         later = [g for g in selected if g.sealed and g.fingerprint == fp and g.prompt_hash == ph
                  and g not in (crowd, direct)]
         if later:
