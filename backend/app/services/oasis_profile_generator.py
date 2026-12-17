@@ -22,9 +22,21 @@ from ..config import Config
 from ..utils.logger import get_logger
 from ..utils.json_repair import repair_truncated_json
 from ..utils.retry import call_with_retry, is_transient_error
+from .ontology_generator import normalize_entity_kind
 from .zep_entity_reader import EntityNode, ZepEntityReader
 
 logger = get_logger('mirofish.oasis_profile')
+
+
+def entity_kinds_from_ontology(ontology: Optional[Dict[str, Any]]) -> Dict[str, str]:
+    """Map each ontology entity type name to its kind, skipping types without a valid one."""
+    kinds: Dict[str, str] = {}
+    for entity_def in (ontology or {}).get("entity_types", []) or []:
+        name = entity_def.get("name") if isinstance(entity_def, dict) else None
+        kind = normalize_entity_kind(entity_def.get("kind")) if name else None
+        if name and kind:
+            kinds[name] = kind
+    return kinds
 
 
 @dataclass
@@ -191,8 +203,14 @@ class OasisProfileGenerator:
         base_url: Optional[str] = None,
         model_name: Optional[str] = None,
         zep_api_key: Optional[str] = None,
-        graph_id: Optional[str] = None
+        graph_id: Optional[str] = None,
+        entity_kinds: Optional[Dict[str, str]] = None
     ):
+        # Kind per entity type, from the project's ontology. The ontology invents
+        # type names per brief, so the fixed lists above can't classify them.
+        self.entity_kinds = {
+            name.lower(): kind for name, kind in (entity_kinds or {}).items()
+        }
         self.api_key = api_key or Config.LLM_API_KEY
         self.base_url = base_url or Config.LLM_BASE_URL
         self.model_name = model_name or Config.LLM_MODEL_NAME
@@ -477,7 +495,10 @@ class OasisProfileGenerator:
         return "\n\n".join(context_parts)
     
     def _is_individual_entity(self, entity_type: str) -> bool:
-        """Check if this is an individual-type entity"""
+        """Check if this is an individual-type entity: the ontology's kind first, then the fixed list"""
+        kind = self.entity_kinds.get(entity_type.lower())
+        if kind:
+            return kind == "individual"
         return entity_type.lower() in self.INDIVIDUAL_ENTITY_TYPES
 
     def _is_group_entity(self, entity_type: str) -> bool:

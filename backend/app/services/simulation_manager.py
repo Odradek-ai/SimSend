@@ -16,7 +16,8 @@ from ..config import Config
 from ..utils.logger import get_logger
 from ..utils.atomic_io import atomic_write_json, atomic_write_text
 from .zep_entity_reader import ZepEntityReader, FilteredEntities
-from .oasis_profile_generator import OasisProfileGenerator, OasisAgentProfile
+from ..models.project import ProjectManager
+from .oasis_profile_generator import OasisProfileGenerator, OasisAgentProfile, entity_kinds_from_ontology
 from .simulation_config_generator import SimulationConfigGenerator, SimulationParameters
 
 logger = get_logger('mirofish.simulation')
@@ -337,8 +338,13 @@ class SimulationManager:
                     total=total_entities
                 )
 
-            # Pass graph_id to enable Zep retrieval for richer context
-            generator = OasisProfileGenerator(graph_id=state.graph_id)
+            # Pass graph_id to enable Zep retrieval for richer context, and the
+            # ontology's kind per type so invented consumer types get consumer personas
+            project = ProjectManager.get_project(state.project_id)
+            generator = OasisProfileGenerator(
+                graph_id=state.graph_id,
+                entity_kinds=entity_kinds_from_ontology(project.ontology if project else None),
+            )
 
             def profile_progress(current, total, msg):
                 if progress_callback:
