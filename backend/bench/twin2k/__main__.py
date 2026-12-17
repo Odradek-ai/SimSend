@@ -17,6 +17,13 @@ def cmd_personas(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_prepare(args: argparse.Namespace) -> int:
+    from .split import prepare
+
+    prepare(Path(args.data_dir), Path(args.out_dir))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m bench.twin2k")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -25,6 +32,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--setup", default="env")
     p.add_argument("--n", type=int, default=300)
     p.set_defaults(func=cmd_personas)
+
+    p = sub.add_parser("prepare", help="split products and write the prepared cells file")
+    p.add_argument("--data-dir", default="bench/data/twin2k")
+    p.add_argument("--out-dir", default="bench/data/twin2k/prepared")
+    p.set_defaults(func=cmd_prepare)
     return parser
 
 
