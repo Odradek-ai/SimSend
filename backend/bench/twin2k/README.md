@@ -1,0 +1,41 @@
+# Twin-2K-500 benchmark
+
+An offline harness that scores SimSend's simulated customers against real answers from US adults.
+
+Data: **Twin-2K-500** (Toubia et al., 2025), Hugging Face dataset `LLM-Digital-Twin/Twin-2K-500`, licensed
+CC BY 4.0. Attribution: *Toubia et al., 2025, Twin-2K-500.*
+
+## Files to download
+
+The data is not in git. Download these 8 files from the Hugging Face dataset `LLM-Digital-Twin/Twin-2K-500` into
+`backend/bench/data/twin2k/` (ignored by git):
+
+| Path in the HF repo | Save as (under `backend/bench/data/twin2k/`) |
+|---|---|
+| `question_catalog_and_human_response_csv/question_catalog.json` | `question_catalog.json` |
+| `question_catalog_and_human_response_csv/question_catalog_README.md` | `question_catalog_README.md` |
+| `question_catalog_and_human_response_csv/wave1_3_response.csv` | `wave1_3_response.csv` |
+| `question_catalog_and_human_response_csv/wave1_3_response_label.csv` | `wave1_3_response_label.csv` |
+| `question_catalog_and_human_response_csv/wave4_response.csv` | `wave4_response.csv` |
+| `question_catalog_and_human_response_csv/wave4_response_label.csv` | `wave4_response_label.csv` |
+| `raw_data/wave_3_labels_anonymized.csv` | `raw/wave_3_labels_anonymized.csv` |
+| `raw_data/wave_4_labels_anonymized.csv` | `raw/wave_4_labels_anonymized.csv` |
+
+Each file can be fetched from
+`https://huggingface.co/datasets/LLM-Digital-Twin/Twin-2K-500/resolve/main/<path in the HF repo>`.
+
+What is read, and from where (details in `layout.py`):
+
+- **Pricing study** (40 products, 11 price points): from the two raw exports only. The cleaned CSVs' `QID9_*`
+  columns follow each person's display order and do not store the price, so they are never read. Product names
+  come from `question_catalog.json`.
+- **Experiments** (framing, absolute vs relative savings, anchoring x2, WTA/WTP): from `wave1_3_response_label.csv`.
+- The depression and anxiety scales are never read.
+
+The files are data: they are parsed with Python's `csv` and `json` modules and nothing in them is run.
+
+## Commands
+
+Run from `backend/`. More commands are added as the harness grows.
+
+1. `python -m bench.twin2k personas --setup env --n 300` builds (or reuses) the frozen crowd.

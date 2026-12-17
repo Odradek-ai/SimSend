@@ -1,0 +1,251 @@
+[
+ {
+  "QuestionID": "QID8",
+  "QuestionText": "Intro.",
+  "QuestionType": "DB",
+  "BlockName": "Product Preferences - Pricing",
+  "csv_columns": [],
+  "is_descriptive": true
+ },
+ {
+  "QuestionID": "QID9_1",
+  "QuestionText": "Please consider the following product category: Pain Remedies. Suppose you are in a grocery store, and you see the following product in that category: Test Pain Caplets, 100 Ct. The product is priced at: $2.00. Would you or would you not purchase this product?",
+  "QuestionType": "MC",
+  "Options": [
+   "Yes, I would purchase the product",
+   "No, I would not purchase the product"
+  ],
+  "BlockName": "Product Preferences - Pricing",
+  "csv_columns": [
+   "QID9_1"
+  ]
+ },
+ {
+  "QuestionID": "QID9_2",
+  "QuestionText": "Please consider the following product category: Cat Food. Suppose you are in a grocery store, and you see the following product in that category: Test Cat Food, 3 oz Can. The product is priced at: $14.00. Would you or would you not purchase this product?",
+  "QuestionType": "MC",
+  "Options": [
+   "Yes, I would purchase the product",
+   "No, I would not purchase the product"
+  ],
+  "BlockName": "Product Preferences - Pricing",
+  "csv_columns": [
+   "QID9_2"
+  ]
+ },
+ {
+  "QuestionID": "QID9_3",
+  "QuestionText": "Please consider the following product category: Dairy Products. Suppose you are in a grocery store, and you see the following product in that category: Test Butter, 1 lb. The product is priced at: $1.00. Would you or would you not purchase this product?",
+  "QuestionType": "MC",
+  "Options": [
+   "Yes, I would purchase the product",
+   "No, I would not purchase the product"
+  ],
+  "BlockName": "Product Preferences - Pricing",
+  "csv_columns": [
+   "QID9_3"
+  ]
+ },
+ {
+  "QuestionID": "QID125",
+  "QuestionText": "Health scale (never read).",
+  "QuestionType": "Matrix",
+  "BlockName": "Personality",
+  "csv_columns": [
+   "QID125_1"
+  ]
+ },
+ {
+  "QuestionID": "QID157",
+  "QuestionText": "Gain frame question?",
+  "QuestionType": "MC",
+  "Options": [
+   "Strongly A",
+   "A",
+   "Slightly A",
+   "Slightly B",
+   "B",
+   "Strongly B"
+  ],
+  "BlockName": "Experiments",
+  "csv_columns": [
+   "QID157"
+  ]
+ },
+ {
+  "QuestionID": "QID158",
+  "QuestionText": "Loss frame question?",
+  "QuestionType": "MC",
+  "Options": [
+   "Strongly A",
+   "A",
+   "Slightly A",
+   "Slightly B",
+   "B",
+   "Strongly B"
+  ],
+  "BlockName": "Experiments",
+  "csv_columns": [
+   "QID158"
+  ]
+ },
+ {
+  "QuestionID": "QID183",
+  "QuestionText": "Drive for the calculator?",
+  "QuestionType": "MC",
+  "Options": [
+   "Yes",
+   "No"
+  ],
+  "BlockName": "Experiments",
+  "csv_columns": [
+   "QID183"
+  ]
+ },
+ {
+  "QuestionID": "QID184",
+  "QuestionText": "Drive for the jacket?",
+  "QuestionType": "MC",
+  "Options": [
+   "Yes",
+   "No"
+  ],
+  "BlockName": "Experiments",
+  "csv_columns": [
+   "QID184"
+  ]
+ },
+ {
+  "QuestionID": "QID163",
+  "QuestionText": "More or fewer than 12?",
+  "QuestionType": "MC",
+  "Options": [
+   "more",
+   "fewer"
+  ],
+  "BlockName": "Experiments",
+  "csv_columns": [
+   "QID163"
+  ]
+ },
+ {
+  "QuestionID": "QID164",
+  "QuestionText": "How many?",
+  "QuestionType": "TE",
+  "BlockName": "Experiments",
+  "csv_columns": [
+   "QID164_TEXT"
+  ]
+ },
+ {
+  "QuestionID": "QID165",
+  "QuestionText": "More or fewer than 65?",
+  "QuestionType": "MC",
+  "Options": [
+   "more",
+   "fewer"
+  ],
+  "BlockName": "Experiments",
+  "csv_columns": [
+   "QID165"
+  ]
+ },
+ {
+  "QuestionID": "QID166",
+  "QuestionText": "How many?",
+  "QuestionType": "TE",
+  "BlockName": "Experiments",
+  "csv_columns": [
+   "QID166_TEXT"
+  ]
+ },
+ {
+  "QuestionID": "QID167",
+  "QuestionText": "More or less than 85 feet?",
+  "QuestionType": "MC",
+  "Options": [
+   "more",
+   "less"
+  ],
+  "BlockName": "Experiments",
+  "csv_columns": [
+   "QID167"
+  ]
+ },
+ {
+  "QuestionID": "QID168",
+  "QuestionText": "How tall?",
+  "QuestionType": "TE",
+  "BlockName": "Experiments",
+  "csv_columns": [
+   "QID168_TEXT"
+  ]
+ },
+ {
+  "QuestionID": "QID169",
+  "QuestionText": "More or less than 1000 feet?",
+  "QuestionType": "MC",
+  "Options": [
+   "more",
+   "less"
+  ],
+  "BlockName": "Experiments",
+  "csv_columns": [
+   "QID169"
+  ]
+ },
+ {
+  "QuestionID": "QID170",
+  "QuestionText": "How tall?",
+  "QuestionType": "TE",
+  "BlockName": "Experiments",
+  "csv_columns": [
+   "QID170_TEXT"
+  ]
+ },
+ {
+  "QuestionID": "QID189",
+  "QuestionText": "Highest price you would pay?",
+  "QuestionType": "MC",
+  "Options": [
+   "$10",
+   "$100",
+   "$1,000",
+   "$5,000,000 or more"
+  ],
+  "BlockName": "Experiments",
+  "csv_columns": [
+   "QID189"
+  ]
+ },
+ {
+  "QuestionID": "QID190",
+  "QuestionText": "Lowest amount you would accept?",
+  "QuestionType": "MC",
+  "Options": [
+   "$10",
+   "$100",
+   "$1,000",
+   "$5,000,000 or more"
+  ],
+  "BlockName": "Experiments",
+  "csv_columns": [
+   "QID190"
+  ]
+ },
+ {
+  "QuestionID": "QID191",
+  "QuestionText": "Highest price for a partial cure?",
+  "QuestionType": "MC",
+  "Options": [
+   "$10",
+   "$100",
+   "$1,000",
+   "$5,000,000 or more"
+  ],
+  "BlockName": "Experiments",
+  "csv_columns": [
+   "QID191"
+  ]
+ }
+]

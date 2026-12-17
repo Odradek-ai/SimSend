@@ -1,0 +1,31 @@
+pid,QID125_1,QID126_1,QID9_1,QID9_2,QID9_3,QID157,QID158,QID183,QID184,QID163,QID164_TEXT,QID165,QID166_TEXT,QID167,QID168_TEXT,QID169,QID170_TEXT,QID189,QID190,QID191
+1,HEALTH,HEALTH,TRAP,TRAP,TRAP,A,,Yes,,more,11,,,,,less,501,$100,,
+2,HEALTH,HEALTH,TRAP,TRAP,TRAP,,Slightly A,Yes,,more,12,,,more,"1,200",,,"$1,000",,
+3,HEALTH,HEALTH,TRAP,TRAP,TRAP,Slightly B,,Yes,,more,13,,,,,less,503,"$5,000,000 or more",,
+4,HEALTH,HEALTH,TRAP,TRAP,TRAP,,B,Yes,,more,14,,,more,104,,,$10,,
+5,HEALTH,HEALTH,TRAP,TRAP,TRAP,Strongly B,,Yes,,more,15,,,,,less,505,$100,,
+6,HEALTH,HEALTH,TRAP,TRAP,TRAP,,Strongly A,Yes,,more,16,,,more,106,,,"$1,000",,
+7,HEALTH,HEALTH,TRAP,TRAP,TRAP,A,,Yes,,more,17,,,,,less,507,"$5,000,000 or more",,
+8,HEALTH,HEALTH,TRAP,TRAP,TRAP,,Slightly A,Yes,,more,18,,,more,108,,,$10,,
+9,HEALTH,HEALTH,TRAP,TRAP,TRAP,Slightly B,,Yes,,more,19,,,,,less,509,$100,,
+10,HEALTH,HEALTH,TRAP,TRAP,TRAP,,B,Yes,,more,20,,,more,110,,,"$1,000",,
+11,HEALTH,HEALTH,TRAP,TRAP,TRAP,Strongly B,,No,,more,21,,,,,less,511,,"$5,000,000 or more",
+12,HEALTH,HEALTH,TRAP,TRAP,TRAP,,Strongly A,No,,more,22,,,more,112,,,,$10,
+13,HEALTH,HEALTH,TRAP,TRAP,TRAP,A,,No,,more,23,,,,,less,513,,$100,
+14,HEALTH,HEALTH,TRAP,TRAP,TRAP,,Slightly A,No,,more,24,,,more,114,,,,"$1,000",
+15,HEALTH,HEALTH,TRAP,TRAP,TRAP,Slightly B,,,Yes,more,25,,,,,less,515,,"$5,000,000 or more",
+16,HEALTH,HEALTH,TRAP,TRAP,TRAP,,B,,Yes,,,fewer,56,more,116,,,,$10,
+17,HEALTH,HEALTH,TRAP,TRAP,TRAP,Strongly B,,,Yes,,,fewer,57,,,less,517,,$100,
+18,HEALTH,HEALTH,TRAP,TRAP,TRAP,,Strongly A,,Yes,,,fewer,58,more,118,,,,"$1,000",
+19,HEALTH,HEALTH,TRAP,TRAP,TRAP,A,,,Yes,,,fewer,59,,,less,519,,"$5,000,000 or more",
+20,HEALTH,HEALTH,TRAP,TRAP,TRAP,,Slightly A,,No,,,fewer,60,more,120,,,,$10,
+21,HEALTH,HEALTH,TRAP,TRAP,TRAP,Slightly B,,,No,,,fewer,61,,,less,521,,,$100
+22,HEALTH,HEALTH,TRAP,TRAP,TRAP,,B,,No,,,fewer,62,more,122,,,,,"$1,000"
+23,HEALTH,HEALTH,TRAP,TRAP,TRAP,Strongly B,,,No,,,fewer,63,,,less,523,,,"$5,000,000 or more"
+24,HEALTH,HEALTH,TRAP,TRAP,TRAP,,Strongly A,,No,,,fewer,64,more,124,,,,,$10
+25,HEALTH,HEALTH,TRAP,TRAP,TRAP,A,,,No,,,fewer,65,,,less,525,,,$100
+26,HEALTH,HEALTH,TRAP,TRAP,TRAP,,Slightly A,,No,,,fewer,66,more,126,,,,,"$1,000"
+27,HEALTH,HEALTH,TRAP,TRAP,TRAP,Slightly B,,,No,,,fewer,67,,,less,527,,,"$5,000,000 or more"
+28,HEALTH,HEALTH,TRAP,TRAP,TRAP,,B,,No,,,fewer,68,more,128,,,,,$10
+29,HEALTH,HEALTH,TRAP,TRAP,TRAP,Strongly B,,,No,,,fewer,69,,,less,529,,,$100
+30,HEALTH,HEALTH,TRAP,TRAP,TRAP,,Strongly A,,,,,,,more,130,,,,,"$1,000"
