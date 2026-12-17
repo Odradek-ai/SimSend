@@ -5,7 +5,8 @@ Runs cost money, so three rules are enforced before the first call:
   fingerprint, crowd hash, prompt hash) is skipped. `error` lines are retried.
 - Sealed: without `sealed`, only development products are asked (plus the experiments, which are development-only).
   With it, only sealed products are asked, and only if no sealed run of the same (condition, fingerprint, prompt
-  hash) exists yet.
+  hash) exists yet. `resume` finishes that one run in its own file: its failed calls and the planned calls that
+  have no line yet (the process was stopped before they were answered).
 - Cost: the estimate is printed with the call count; above `max_cost`, or unknown, the run stops unless `yes`.
 
 Calls go straight to the model APIs with `openai.AsyncOpenAI`, with the SDK's default retries and no temperature
@@ -285,10 +286,12 @@ async def run(condition: str, setups: list[Setup], sealed: bool, max_cost: float
               sealed_path: Path = SEALED_PATH, resume: str | None = None) -> str:
     """Run one condition on each setup. Returns the run ID; lines go to run_dir/<run-id>.jsonl.
 
-    `resume` continues an earlier run in its own file and only retries the keys whose last line there is `error`;
-    it never adds new keys. Every line of that file must match this invocation's condition, sealed flag, crowd
-    hash and prompt hash, and have the fingerprint of one of these setups. It is the only way to go on with a
-    sealed run once it exists.
+    `resume` continues an earlier run in its own file: it asks that run's planned calls that have no answer yet,
+    those whose last line is `error` and those with no line at all (still pending when the process was stopped).
+    Every line of that file must match this invocation's condition, sealed flag, crowd hash and prompt hash, and
+    have the fingerprint of one of these setups, so the plan is the run's own (same crowd, products, prompts and
+    models): it never asks a key outside it, and a given setup with no line in the file gets no calls. It is the
+    only way to go on with a sealed run once it exists.
 
     Raises RunRefused, before any call, for duplicate setups, a second sealed run, a run ID that can't be resumed,
     a missing crowd, or a cost above max_cost (or unknown) without `yes`.
@@ -318,9 +321,9 @@ async def run(condition: str, setups: list[Setup], sealed: bool, max_cost: float
 
     previous = read_lines(run_dir) if run_dir.exists() else []
     fingerprints = {s.name: fingerprint(s) for s in setups}
-    retry: dict[str, set[str]] | None = None  # when resuming: fingerprint -> keys whose last line is an error
+    resumed: set[str] | None = None  # when resuming: the fingerprints of the resumed run
     if resume is not None:
-        retry = _check_resumable(run_dir, resume, condition=condition, sealed=sealed, crowd_hash=c_hash,
+        resumed = _check_resumable(run_dir, resume, condition=condition, sealed=sealed, crowd_hash=c_hash,
                                  prompt_hash=p_hash, fingerprints=set(fingerprints.values()))
     if sealed:
         for s in setups:
@@ -330,8 +333,8 @@ async def run(condition: str, setups: list[Setup], sealed: bool, max_cost: float
                    and x.get("run_id") != resume
                    for x in previous):
                 raise RunRefused(f"a sealed {condition} run already exists for setup {s.name!r} with this prompt "
-                                 "hash; a sealed run is allowed once per (setup, prompt hash). Resume it with "
-                                 "--resume <its run ID> to retry its errors")
+                                 "hash; a sealed run is allowed once per (setup, prompt hash). Finish it with "
+                                 "--resume <its run ID>")
     done = {(x.get("condition"), x.get("fingerprint"), x.get("crowd_hash"), x.get("prompt_hash"), x.get("key"))
             for x in previous if x.get("status") in DONE}
 
@@ -340,8 +343,8 @@ async def run(condition: str, setups: list[Setup], sealed: bool, max_cost: float
     for s in setups:
         planned = plan_calls(condition, dataset, crowd, products, s)
         todo = [c for c in planned if (condition, fingerprints[s.name], c_hash, p_hash, c.key) not in done]
-        if retry is not None:
-            todo = [c for c in todo if c.key in retry.get(fingerprints[s.name], set())]
+        if resumed is not None and fingerprints[s.name] not in resumed:
+            todo = []  # not part of the resumed run: resuming never adds a setup
         cost = estimate_cost(todo, s)
         total_cost = None if cost is None or total_cost is None else total_cost + cost
         print(f"{condition} on {s.name}: {len(planned)} calls planned, {len(planned) - len(todo)} already done, "
@@ -440,9 +443,11 @@ def _check_run_id(run_id: str) -> None:
 
 
 def _check_resumable(run_dir: Path, run_id: str, *, condition: str, sealed: bool, crowd_hash: str | None,
-                     prompt_hash: str, fingerprints: set[str]) -> dict[str, set[str]]:
-    """Refuse unless every line of the run matches this invocation; return, per fingerprint, the keys to retry
-    (those whose last line in the file is an error)."""
+                     prompt_hash: str, fingerprints: set[str]) -> set[str]:
+    """Refuse unless every line of the run matches this invocation; return the fingerprints the run holds.
+
+    The calls to make are then that run's plan (same condition, products, crowd, prompts and models) minus the keys
+    already answered: errors and calls with no line yet are both asked."""
     path = Path(run_dir) / f"{run_id}.jsonl"
     lines = read_lines_of(path) if path.exists() else []
     if not lines:
@@ -457,14 +462,7 @@ def _check_resumable(run_dir: Path, run_id: str, *, condition: str, sealed: bool
     if not found <= fingerprints:
         raise RunRefused(f"cannot resume {run_id!r}: its fingerprint {sorted(map(str, found - fingerprints))} "
                          "belongs to none of the given setups")
-    last: dict[tuple[str, str], str] = {}
-    for x in lines:
-        last[(x["fingerprint"], x.get("key"))] = x.get("status")
-    retry: dict[str, set[str]] = defaultdict(set)
-    for (fp, key), status in last.items():
-        if status == "error":
-            retry[fp].add(key)
-    return retry
+    return found
 
 
 def _print_summary(condition: str, tally: dict[str, Counter]) -> None:

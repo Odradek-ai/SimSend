@@ -4,6 +4,7 @@ calls a real model or the network."""
 import asyncio
 import json
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -525,19 +526,60 @@ def test_resume_with_other_models_is_refused(env):
     assert fake.requests == []
 
 
-def test_resume_calls_only_error_keys_in_the_file(env):
+def test_resume_plans_error_and_missing_keys_of_the_run(env):
     first, _ = _run(env, fake=FakeLLM(_failing_on("loop02")))
     path = env.runs / f"{first}.jsonl"
     lines = path.read_text().splitlines()
-    # Keep a few error lines and a few answered ones; drop the rest, as if the run had crashed early.
+    # Keep a few error lines and a few answered ones; drop the rest, as if the run had been killed early (calls still
+    # pending then have no line at all).
     errors = [x for x in lines if json.loads(x)["status"] == "error"][:3]
     answered = [x for x in lines if json.loads(x)["status"] == "ok"][:2]
     path.write_text("\n".join(errors + answered) + "\n")
     again, fake = _run(env, resume=first)
     assert again == first
+    from bench.twin2k.crowd import load_crowd
+    planned = {c.key for c in plan_calls("crowd", load_prepared(env.prepared), load_crowd(env.crowd), DEV,
+                                         _setup())}
     called = {x["key"] for x in _lines(env, first)[5:]}
-    assert called == {json.loads(x)["key"] for x in errors}
-    assert len(fake.requests) == 3
+    assert called == planned - {json.loads(x)["key"] for x in answered}
+    assert len(fake.requests) == _expected_calls(DEV) - 2
+
+
+def test_interrupted_sealed_run_can_be_finished_with_resume(env, capsys):
+    first, _ = _run(env, sealed=True)
+    path = env.runs / f"{first}.jsonl"
+    lines = path.read_text().splitlines()
+    path.write_text("\n".join(lines[:5]) + "\n")  # killed after 5 answers: no error lines, just missing ones
+    with pytest.raises(RunRefused, match="sealed"):
+        _run(env, sealed=True)
+    again, fake = _run(env, sealed=True, resume=first)
+    assert again == first
+    assert len(fake.requests) == len(lines) - 5
+    assert {x["key"] for x in _lines(env, first)} == {json.loads(x)["key"] for x in lines}
+    _, fake = _run(env, sealed=True, resume=first)
+    assert fake.requests == []
+    assert "nothing to run" in capsys.readouterr().out.lower()
+
+
+def test_resume_never_adds_keys_outside_the_runs_plan(env):
+    first, _ = _run(env, sealed=True, fake=FakeLLM(_failing_on("loop03")))
+    path = env.runs / f"{first}.jsonl"
+    lines = [json.loads(x) for x in path.read_text().splitlines()]
+    # An error line whose key the run never planned (a persona outside the crowd, a development product).
+    stray = {**lines[0], "key": "99:loop01:0:twitter", "persona_id": 99, "product_id": "loop01"}
+    path.write_text("".join(json.dumps(x) + "\n" for x in [*lines[:2], stray]))
+    from bench.twin2k.crowd import load_crowd
+    ds = load_prepared(env.prepared)
+    plan = {c.key for c in plan_calls("crowd", replace(ds, experiments=[]), load_crowd(env.crowd), SEALED,
+                                      _setup())}
+    other = _setup(twitter=_model("another-model"), name="other")  # given, but not part of the resumed run
+    _, fake = _run(env, sealed=True, resume=first, setups=[_setup(), other])
+    called = _lines(env, first)[3:]
+    # Both kept lines are errors (every sealed call failed), so the whole plan is asked again, and nothing else.
+    assert {x["key"] for x in called} == plan and len(called) == len(plan) == len(fake.requests)
+    assert all(x["product_id"] in SEALED and x["experiment"] is None for x in called)
+    assert all(m.model != "another-model" for m, _ in fake.requests)
+    assert "99:loop01:0:twitter" not in {x["key"] for x in called}
 
 
 def test_resume_counts_the_last_line_per_key(env):
