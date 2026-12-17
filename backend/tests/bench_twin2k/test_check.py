@@ -122,11 +122,13 @@ class FakeSimSend:
     """Stands in for urllib: answers like SimSend's API, records every request. Polled stages first say they are
     still working once."""
 
-    def __init__(self, tmp_path: Path, fail=None, run_status=None):
+    def __init__(self, tmp_path: Path, fail=None, run_status=None, env_alive=None):
         self.tmp_path = tmp_path
         self.requests = []  # (method, url, headers, body)
         self.fail = fail or (lambda method, path, n_sim: None)  # -> (status, payload) to fail a request
         self.run_status = run_status
+        self.env_alive = env_alive  # sim_id -> bool; default: not alive at the first poll, then alive
+        self.stopped = []
         self.n_sim = 0
         self.polls: dict[str, int] = {}
         self.batches = []  # (sim_id, [{agent_id, prompt, platform, sent}])
@@ -202,6 +204,15 @@ class FakeSimSend:
             return self._reply({"success": True, "data": {"success": True, "interviews_count": len(items),
                                                           "result": {"interviews_count": len(results),
                                                                      "results": results}}})
+        if path == "/api/simulation/env-status":
+            sim = data["simulation_id"]
+            alive = (self.env_alive or (lambda s: bool(self._poll("env:" + s, True))))(sim)
+            return self._reply({"success": True, "data": {"simulation_id": sim, "env_alive": alive,
+                                                          "twitter_available": alive, "reddit_available": alive}})
+        if path == "/api/simulation/stop":
+            self.stopped.append(data["simulation_id"])
+            return self._reply({"success": True, "data": {"simulation_id": data["simulation_id"],
+                                                          "runner_status": "stopped"}})
         if path == "/api/simulation/close-env":
             self.closed.append(data["simulation_id"])
             return self._reply({"success": True, "data": {"success": True}})
@@ -304,12 +315,14 @@ def test_flow_calls_the_endpoints_in_order_with_the_client_header(env):
         ("POST", "/api/simulation/prepare"), ("POST", "/api/simulation/prepare/status"),
         ("POST", "/api/simulation/start"), ("GET", "/api/simulation/sim_1/run-status"),
         ("GET", "/api/simulation/sim_1/profiles"), ("GET", "/api/simulation/sim_1/profiles/realtime"),
-        ("POST", "/api/simulation/interview/batch"), ("POST", "/api/simulation/close-env")]
+        ("POST", "/api/simulation/env-status"), ("POST", "/api/simulation/interview/batch"),
+        ("POST", "/api/simulation/close-env")]
     assert all(h["X-SimSend-Client"] == "1" for _m, _u, h, _b in http.requests)
     starts = [json.loads(b) for m, u, h, b in http.requests if u.endswith("/api/simulation/start")]
     assert starts[0] == {"simulation_id": "sim_1", "platform": "parallel", "max_rounds": 7}
     assert len(http.closed) == 3  # one simulation per development product
     assert set(_no_sleep.calls) == {5}
+    assert http.stopped == []  # a finished run is closed, not stopped
 
 
 def test_brief_is_rendered_per_product_and_uploaded_as_brief_md(env):
@@ -427,16 +440,89 @@ def test_stage_cap_stops_polling_and_closes_the_env(env):
         asyncio.run(run_check("http://localhost:5001", _setup(), env.runs, http=http, client_factory=FakeLLM(),
                               prepared_dir=env.prepared, sealed_path=env.sealed, sleep=sleep,
                               clock=lambda: now[0]))
-    assert http.closed == ["sim_1"]
+    assert http.closed == ["sim_1"] and http.stopped == ["sim_1"]
+    assert _stop_then_close(http)
     polls = [u for _m, u, _h, _b in http.requests if u.endswith("/run-status")]
     assert 300 <= len(polls) <= 362  # every 5 s for 30 minutes
+
+
+def _stop_then_close(http) -> bool:
+    paths = [p for _m, p in _paths(http)]
+    return paths.index("/api/simulation/stop") < paths.index("/api/simulation/close-env")
 
 
 def test_failed_stage_stops_the_check(env):
     http = FakeSimSend(env.tmp, run_status=lambda sim: "failed")
     with pytest.raises(CheckFailed, match="failed"):
         _check(env, http)
+    assert http.closed == ["sim_1"] and http.stopped == ["sim_1"]
+    assert _stop_then_close(http)
+    assert json.loads(next(b for _m, u, _h, b in http.requests if u.endswith("/stop"))) == {"simulation_id": "sim_1"}
+
+
+@pytest.mark.parametrize("interrupt", [KeyboardInterrupt, asyncio.CancelledError])
+def test_interrupted_run_is_stopped_then_closed(env, interrupt):
+    http = FakeSimSend(env.tmp)
+
+    async def sleep(seconds):
+        if http.requests[-1][1].endswith("/run-status"):
+            raise interrupt()  # Ctrl-C while the rounds run
+
+    with pytest.raises(interrupt):
+        asyncio.run(run_check("http://localhost:5001", _setup(), env.runs, http=http, client_factory=FakeLLM(),
+                              prepared_dir=env.prepared, sealed_path=env.sealed, sleep=sleep))
+    assert http.stopped == ["sim_1"] and http.closed == ["sim_1"]
+    assert _stop_then_close(http)
+    assert not any(u.endswith("/interview/batch") for _m, u, _h, _b in http.requests)
+
+
+def test_a_failed_stop_does_not_hide_the_failure(env, capsys):
+    http = FakeSimSend(env.tmp, run_status=lambda sim: "failed", fail=lambda method, path, n_sim: (
+        (400, {"success": False, "error": "not running"}) if path.endswith("/stop") else None))
+    with pytest.raises(CheckFailed, match="simulation run failed"):
+        _check(env, http)
     assert http.closed == ["sim_1"]
+    assert "not running" in capsys.readouterr().out
+
+
+def test_waits_for_the_env_to_be_alive_before_interviewing(env):
+    http = FakeSimSend(env.tmp)
+    _check(env, http)
+    paths = [p for _m, p in _paths(http)]
+    first_batch = paths.index("/api/simulation/interview/batch")
+    status = [i for i, p in enumerate(paths) if p == "/api/simulation/env-status"]
+    assert len([i for i in status if i < first_batch]) == 2  # not alive at the first poll, alive at the second
+    bodies = [json.loads(b) for _m, u, _h, b in http.requests if u.endswith("/env-status")]
+    assert bodies[0] == {"simulation_id": "sim_1"}
+
+
+def test_env_never_alive_stops_after_the_cap_without_interviewing(env):
+    http = FakeSimSend(env.tmp, env_alive=lambda sim: False)
+    now = [0.0]
+
+    async def sleep(seconds):
+        assert seconds == 5
+        now[0] += seconds
+
+    with pytest.raises(CheckFailed, match="30 minutes"):
+        asyncio.run(run_check("http://localhost:5001", _setup(), env.runs, http=http, client_factory=FakeLLM(),
+                              prepared_dir=env.prepared, sealed_path=env.sealed, sleep=sleep,
+                              clock=lambda: now[0]))
+    assert not any(u.endswith("/interview/batch") for _m, u, _h, _b in http.requests)
+    assert http.closed == ["sim_1"]
+
+
+def test_cli_check_refuses_a_setup_other_than_env(monkeypatch, capsys):
+    from bench.twin2k import __main__ as cli
+
+    def boom(*a, **kw):
+        raise AssertionError("must stop before loading a setup or running the check")
+
+    monkeypatch.setattr("bench.twin2k.setups.load_setup", boom)
+    monkeypatch.setattr("bench.twin2k.check.run_check", boom)
+    assert cli.main(["check", "--setup", "mistral-prod"]) == 1
+    err = capsys.readouterr().err
+    assert "--setup env" in err and "mistral-prod" in err
 
 
 def test_resume_skips_finished_product(env):

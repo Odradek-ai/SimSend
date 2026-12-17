@@ -83,6 +83,10 @@ def cmd_report(args: argparse.Namespace) -> int:
 def cmd_check(args: argparse.Namespace) -> int:
     import asyncio
 
+    if args.setup != "env":
+        print(f"Stopped: check runs only with --setup env (got {args.setup!r}). The after side's answers come from "
+              "the models the local SimSend runs, which only env describes.", file=sys.stderr)
+        return 1
     from .check import CheckFailed, CheckRefused, run_check
     from .setups import load_setup
 
@@ -137,7 +141,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("check", help="rounds or no rounds: drive a local SimSend and compare purchase answers")
     p.add_argument("--base-url", default="http://localhost:5001", help="a local SimSend (localhost only)")
-    p.add_argument("--setup", default="env", help="the models the local SimSend runs (default: env)")
+    p.add_argument("--setup", default="env", help="must be env: the models the local SimSend runs, from .env")
     p.add_argument("--rounds", type=int, default=10)
     p.add_argument("--prepared-dir", default="bench/data/twin2k/prepared")
     p.add_argument("--run-dir", default="bench/data/twin2k/runs")

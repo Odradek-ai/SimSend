@@ -26,6 +26,9 @@ model fields name the setup's model for that platform: run the check with the se
 
 Only localhost, 127.0.0.1 and ::1 are accepted, before any request; requests never go through a proxy and never
 follow a redirect. Every request carries X-SimSend-Client: 1. Polls run every 5 s, at most 30 minutes per stage.
+If the run stage fails, times out or is interrupted, POST /api/simulation/stop ends the rounds (they cost money)
+before close-env. Before the batch interview, POST /api/simulation/env-status is polled until env_alive, so no
+interview is sent to an environment that is not yet waiting for commands.
 Resume: a product that already has answered lines on both sides (same setup fingerprint and prompt hash) is skipped.
 """
 
@@ -359,9 +362,16 @@ async def run_check(base_url: str, setup: Setup, run_dir: Path = RUN_DIR, rounds
         print(f"{product.id}: simulation {sim_id} prepared, running {rounds} rounds")
         api.post("/api/simulation/start", {"simulation_id": sim_id, "platform": "parallel", "max_rounds": rounds})
         try:
-            await _poll("simulation run", lambda: api.get(f"/api/simulation/{sim_id}/run-status"),
-                        lambda d: d.get("runner_status"), ("completed",), ("failed", "stopped", "stopping"),
-                        sleep, clock)
+            try:
+                await _poll("simulation run", lambda: api.get(f"/api/simulation/{sim_id}/run-status"),
+                            lambda d: d.get("runner_status"), ("completed",), ("failed", "stopped", "stopping"),
+                            sleep, clock)
+            except BaseException:  # failed, timed out, or interrupted (Ctrl-C): stop the paid rounds first
+                try:
+                    api.post("/api/simulation/stop", {"simulation_id": sim_id})
+                except CheckFailed as e:
+                    print(f"{product.id}: warning: stopping simulation {sim_id} failed: {e}")
+                raise
             reddit = api.get(f"/api/simulation/{sim_id}/profiles?platform=reddit").get("profiles") or []
             rows = api.get(f"/api/simulation/{sim_id}/profiles/realtime?platform=twitter").get("profiles") or []
             if len(rows) != len(reddit) or any(str(r.get("username")) != str(p.get("username"))
@@ -385,6 +395,9 @@ async def run_check(base_url: str, setup: Setup, run_dir: Path = RUN_DIR, rounds
                                   "price": price, "text": text, "messages": messages})
             if not questions:
                 raise CheckFailed(f"{sim_id}: no individual agents to interview")
+            await _poll("interview environment (env-status)",
+                        lambda: api.post("/api/simulation/env-status", {"simulation_id": sim_id}),
+                        lambda d: bool(d.get("env_alive")), (True,), (), sleep, clock)
             print(f"{product.id}: interviewing {len(questions)} individuals after the rounds")
             results: dict = {}
             for start in range(0, len(questions), BATCH_SIZE):
