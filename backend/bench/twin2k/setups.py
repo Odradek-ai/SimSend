@@ -49,7 +49,9 @@ def _env_setup(env: Mapping[str, str]) -> Setup:
 
     if env.get("LLM_BOOST_API_KEY"):
         reddit = Model(
-            env.get("LLM_BOOST_BASE_URL") or base,
+            # The script passes no url when this is empty, so the OpenAI SDK
+            # default (api.openai.com/v1) applies, not LLM_BASE_URL.
+            env.get("LLM_BOOST_BASE_URL") or "https://api.openai.com/v1",
             env.get("LLM_BOOST_MODEL_NAME") or model,
             "LLM_BOOST_API_KEY",
             None,

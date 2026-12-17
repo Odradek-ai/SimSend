@@ -71,3 +71,9 @@ def test_example_file_loads(tmp_path):
     assert (s.persona.model, s.twitter.model) == ("mistral-medium-latest", "mistral-small-latest")
     assert s.persona.price_in is None
     assert load_setup("local", ex).concurrency == 1
+
+
+def test_env_setup_boost_without_base_url_uses_openai_default(tmp_path):
+    env = _env(LLM_BOOST_API_KEY="k-boost", LLM_BOOST_MODEL_NAME="boost-model")
+    s = load_setup("env", tmp_path / "none.json", env=env)
+    assert s.reddit.base_url == "https://api.openai.com/v1"
