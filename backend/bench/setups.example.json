@@ -1,0 +1,15 @@
+{
+  "_note": "Copy to bench/setups.json. Prices are EUR per million tokens; fill the null prices from Mistral's price page. Keys are read from the env var named in key_env, never stored here.",
+  "local": {
+    "persona": {"base_url": "http://localhost:11434/v1", "model": "llama3.1", "key_env": "OLLAMA_API_KEY", "price_in": 0, "price_out": 0},
+    "twitter": {"base_url": "http://localhost:11434/v1", "model": "llama3.1", "key_env": "OLLAMA_API_KEY", "price_in": 0, "price_out": 0},
+    "reddit": {"base_url": "http://localhost:11434/v1", "model": "llama3.1", "key_env": "OLLAMA_API_KEY", "price_in": 0, "price_out": 0},
+    "concurrency": 1
+  },
+  "mistral-prod": {
+    "persona": {"base_url": "https://api.mistral.ai/v1", "model": "mistral-medium-latest", "key_env": "LLM_API_KEY", "price_in": null, "price_out": null},
+    "twitter": {"base_url": "https://api.mistral.ai/v1", "model": "mistral-small-latest", "key_env": "LLM_API_KEY", "price_in": null, "price_out": null},
+    "reddit": {"base_url": "https://api.mistral.ai/v1", "model": "mistral-small-latest", "key_env": "LLM_API_KEY", "price_in": null, "price_out": null},
+    "concurrency": 8
+  }
+}
