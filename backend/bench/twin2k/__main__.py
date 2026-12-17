@@ -1,4 +1,4 @@
-"""Command line for the Twin-2K benchmark. Run from backend/: python -m bench.twin2k <command>."""
+"""Command line for the Twin-2K benchmark. Run from backend/: .venv/bin/python -m bench.twin2k <command>."""
 
 import argparse
 import sys
@@ -118,7 +118,7 @@ def cmd_check(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="python -m bench.twin2k")
+    parser = argparse.ArgumentParser(prog=".venv/bin/python -m bench.twin2k")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("personas", help="build (or reuse) the frozen crowd")
@@ -136,11 +136,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--setup", action="append", help="setup name, repeatable (default: env)")
     p.add_argument("--sealed", action="store_true", help="run the sealed products (once per setup and prompt hash)")
     p.add_argument("--max-cost", type=float, default=10.0, help="stop above this estimate in EUR unless --yes")
-    p.add_argument("--yes", action="store_true", help="go ahead whatever the estimate")
+    p.add_argument("--yes", action="store_true",
+                   help="go ahead whatever the estimate: switches the cost cap off (needed for a null price)")
     p.add_argument("--crowd", help="crowd file (default: the only personas-*.jsonl in bench/data/twin2k)")
     p.add_argument("--resume", metavar="RUN_ID",
-                   help="continue that run in its own file, retrying its errors (the only way to go on with a "
-                        "sealed run)")
+                   help="continue that run in its own file, asking its calls that have no answer yet (failed, or "
+                        "never asked because the run was stopped); the only way to finish a sealed run")
     p.add_argument("--prepared-dir", default="bench/data/twin2k/prepared")
     p.add_argument("--run-dir", default="bench/data/twin2k/runs")
     p.set_defaults(func=cmd_run)
