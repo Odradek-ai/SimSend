@@ -12,6 +12,20 @@ from ..utils.llm_client import LLMClient
 logger = logging.getLogger(__name__)
 
 
+ENTITY_KINDS = ("individual", "organization")
+
+# The kind of the two fallback types is fixed by their role.
+FALLBACK_KINDS = {"Person": "individual", "Organization": "organization"}
+
+
+def normalize_entity_kind(kind: Any) -> Optional[str]:
+    """'individual' or 'organization', or None for anything else."""
+    if not isinstance(kind, str):
+        return None
+    kind = kind.strip().lower()
+    return kind if kind in ENTITY_KINDS else None
+
+
 def _split_words(name: str) -> List[str]:
     """Split a name into words on non-alphanumeric chars and camelCase boundaries."""
     parts = re.split(r'[^a-zA-Z0-9]+', name)
@@ -70,6 +84,7 @@ Please output JSON format with the following structure:
     "entity_types": [
         {
             "name": "Entity type name (English, PascalCase)",
+            "kind": "individual or organization",
             "description": "Brief description (English, max 100 characters)",
             "attributes": [
                 {
@@ -119,6 +134,10 @@ B. **Specific types (8, designed based on text content)**:
 - Text will contain various actors like "random shopper", "a customer", "some user"
 - If there is no specific type match, they should be classified as `Person`
 - Similarly, small businesses, temporary groups, etc. should be classified as `Organization`
+
+**Kind (required for every type)**:
+- `kind` is `individual` when each entity of this type is one person (consumers, influencers, bloggers, reviewers, analysts, `Person`)
+- `kind` is `organization` when each entity is a company, brand, shop, media outlet, agency or group (`Organization`)
 
 **Design principles for specific types**:
 - Identify high-frequency or key actor types from the text
@@ -274,6 +293,7 @@ Based on the above content, design entity types and relationship types suitable 
 3. The first 8 are specific types designed based on the text content
 4. All entity types must be real-world actors that can participate in market dynamics, not abstract concepts
 5. Attribute names cannot use reserved words like name, uuid, group_id — use full_name, org_name, etc. instead
+6. Every entity type has a kind: individual (one person) or organization
 """
 
         return message
@@ -301,6 +321,15 @@ Based on the above content, design entity types and relationship types suitable 
                 if entity["name"] != original_name:
                     logger.warning(f"Entity type name '{original_name}' auto-converted to '{entity['name']}'")
                 entity_name_map[original_name] = entity["name"]
+            # Kind decides consumer persona vs brand-account persona later on.
+            # Keep only valid values; the fallback types' kind is fixed.
+            kind = FALLBACK_KINDS.get(entity.get("name")) or normalize_entity_kind(entity.get("kind"))
+            if kind:
+                entity["kind"] = kind
+            else:
+                if "kind" in entity:
+                    logger.warning(f"Entity type '{entity.get('name')}' has invalid kind {entity['kind']!r}, dropped")
+                entity.pop("kind", None)
             if "attributes" not in entity:
                 entity["attributes"] = []
             if "examples" not in entity:
@@ -359,6 +388,7 @@ Based on the above content, design entity types and relationship types suitable 
         # Fallback type definitions
         person_fallback = {
             "name": "Person",
+            "kind": "individual",
             "description": "Any individual person not fitting other specific person types.",
             "attributes": [
                 {"name": "full_name", "type": "text", "description": "Full name of the person"},
@@ -369,6 +399,7 @@ Based on the above content, design entity types and relationship types suitable 
 
         organization_fallback = {
             "name": "Organization",
+            "kind": "organization",
             "description": "Any organization not fitting other specific organization types.",
             "attributes": [
                 {"name": "org_name", "type": "text", "description": "Name of the organization"},
