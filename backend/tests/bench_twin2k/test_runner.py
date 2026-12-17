@@ -499,6 +499,60 @@ def test_new_sealed_run_still_refused_after_resume_exists(env):
     assert fake.requests == []
 
 
+def test_resume_with_another_crowd_is_refused(env):
+    first, _ = _run(env, sealed=True, fake=FakeLLM(_failing_on("loop03")))
+    other = _write_crowd(env.tmp / "crowds2", "bbbb2222")
+    fake = FakeLLM()
+    with pytest.raises(RunRefused, match="crowd_hash"):
+        _run(env, sealed=True, resume=first, crowd=other, fake=fake)
+    assert fake.requests == []
+
+
+def test_resume_with_another_prompt_hash_is_refused(env, monkeypatch):
+    first, _ = _run(env, sealed=True, fake=FakeLLM(_failing_on("loop03")))
+    monkeypatch.setattr("bench.twin2k.runner.prompt_hash", lambda: "f" * 64)
+    fake = FakeLLM()
+    with pytest.raises(RunRefused, match="prompt_hash"):
+        _run(env, sealed=True, resume=first, fake=fake)
+    assert fake.requests == []
+
+
+def test_resume_with_other_models_is_refused(env):
+    first, _ = _run(env, sealed=True, fake=FakeLLM(_failing_on("loop03")))
+    fake = FakeLLM()
+    with pytest.raises(RunRefused, match="fingerprint"):
+        _run(env, sealed=True, resume=first, setups=[_setup(twitter=_model("another-model"))], fake=fake)
+    assert fake.requests == []
+
+
+def test_resume_calls_only_error_keys_in_the_file(env):
+    first, _ = _run(env, fake=FakeLLM(_failing_on("loop02")))
+    path = env.runs / f"{first}.jsonl"
+    lines = path.read_text().splitlines()
+    # Keep a few error lines and a few answered ones; drop the rest, as if the run had crashed early.
+    errors = [x for x in lines if json.loads(x)["status"] == "error"][:3]
+    answered = [x for x in lines if json.loads(x)["status"] == "ok"][:2]
+    path.write_text("\n".join(errors + answered) + "\n")
+    again, fake = _run(env, resume=first)
+    assert again == first
+    called = {x["key"] for x in _lines(env, first)[5:]}
+    assert called == {json.loads(x)["key"] for x in errors}
+    assert len(fake.requests) == 3
+
+
+def test_resume_counts_the_last_line_per_key(env):
+    first, _ = _run(env, fake=FakeLLM(_failing_on("loop02")))
+    _run(env, resume=first, fake=FakeLLM(_failing_on("loop02")))  # the retries fail again
+    _, fake = _run(env, resume=first)
+    assert len(fake.requests) == N_PERSONAS * 3  # each loop02 key once, though it has two error lines
+
+
+@pytest.mark.parametrize("bad", ["../x", "a/b", "..", "runs/../../etc", "a\\b", ""])
+def test_resume_id_must_be_a_plain_name(env, bad):
+    with pytest.raises(RunRefused, match="run ID"):
+        _run(env, resume=bad)
+
+
 def test_development_run_can_be_resumed_into_its_own_file(env):
     first, _ = _run(env, fake=FakeLLM(_failing_on("loop02")))
     again, fake = _run(env, resume=first)

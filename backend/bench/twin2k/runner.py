@@ -285,8 +285,10 @@ async def run(condition: str, setups: list[Setup], sealed: bool, max_cost: float
               sealed_path: Path = SEALED_PATH, resume: str | None = None) -> str:
     """Run one condition on each setup. Returns the run ID; lines go to run_dir/<run-id>.jsonl.
 
-    `resume` continues an earlier run of the same condition and kind (sealed or not) in its own file: answered
-    calls are skipped and its `error` lines retried. It is the only way to go on with a sealed run once it exists.
+    `resume` continues an earlier run in its own file and only retries the keys whose last line there is `error`;
+    it never adds new keys. Every line of that file must match this invocation's condition, sealed flag, crowd
+    hash and prompt hash, and have the fingerprint of one of these setups. It is the only way to go on with a
+    sealed run once it exists.
 
     Raises RunRefused, before any call, for duplicate setups, a second sealed run, a run ID that can't be resumed,
     a missing crowd, or a cost above max_cost (or unknown) without `yes`.
@@ -294,6 +296,8 @@ async def run(condition: str, setups: list[Setup], sealed: bool, max_cost: float
     if condition not in CONDITIONS:
         raise ValueError(f"unknown condition {condition!r} (expected one of {', '.join(CONDITIONS)})")
     _refuse_duplicate_setups(setups)
+    if resume is not None:
+        _check_run_id(resume)
     run_dir = Path(run_dir)
     dataset = load_prepared(prepared_dir)
     sealed_ids = set(json.loads(Path(sealed_path).read_text(encoding="utf-8")))
@@ -314,8 +318,10 @@ async def run(condition: str, setups: list[Setup], sealed: bool, max_cost: float
 
     previous = read_lines(run_dir) if run_dir.exists() else []
     fingerprints = {s.name: fingerprint(s) for s in setups}
+    retry: dict[str, set[str]] | None = None  # when resuming: fingerprint -> keys whose last line is an error
     if resume is not None:
-        _check_resumable(run_dir, resume, condition, sealed)
+        retry = _check_resumable(run_dir, resume, condition=condition, sealed=sealed, crowd_hash=c_hash,
+                                 prompt_hash=p_hash, fingerprints=set(fingerprints.values()))
     if sealed:
         for s in setups:
             # A sealed run that exists may only be resumed (same run ID); any other sealed run is refused.
@@ -334,6 +340,8 @@ async def run(condition: str, setups: list[Setup], sealed: bool, max_cost: float
     for s in setups:
         planned = plan_calls(condition, dataset, crowd, products, s)
         todo = [c for c in planned if (condition, fingerprints[s.name], c_hash, p_hash, c.key) not in done]
+        if retry is not None:
+            todo = [c for c in todo if c.key in retry.get(fingerprints[s.name], set())]
         cost = estimate_cost(todo, s)
         total_cost = None if cost is None or total_cost is None else total_cost + cost
         print(f"{condition} on {s.name}: {len(planned)} calls planned, {len(planned) - len(todo)} already done, "
@@ -342,7 +350,7 @@ async def run(condition: str, setups: list[Setup], sealed: bool, max_cost: float
     n_todo = sum(len(t) for _, t in plans)
     print(f"Total: {n_todo} calls, estimated {_fmt_cost(total_cost)} (cap €{max_cost:.2f})")
 
-    run_id = resume or new_run_id(run_dir, f"{condition}-sealed" if sealed else condition)
+    run_id = resume if resume is not None else new_run_id(run_dir, f"{condition}-sealed" if sealed else condition)
     if n_todo == 0:
         print("Nothing to run: every call already has an answer.")
         return run_id
@@ -426,15 +434,37 @@ def _refuse_duplicate_setups(setups: list[Setup]) -> None:
         raise RunRefused(f"the same models given twice under different names: {same}")
 
 
-def _check_resumable(run_dir: Path, run_id: str, condition: str, sealed: bool) -> None:
+def _check_run_id(run_id: str) -> None:
+    if not run_id or run_id in (".", "..") or "/" in run_id or "\\" in run_id or ".." in run_id:
+        raise RunRefused(f"not a run ID: {run_id!r} (give the file name without .jsonl, no path)")
+
+
+def _check_resumable(run_dir: Path, run_id: str, *, condition: str, sealed: bool, crowd_hash: str | None,
+                     prompt_hash: str, fingerprints: set[str]) -> dict[str, set[str]]:
+    """Refuse unless every line of the run matches this invocation; return, per fingerprint, the keys to retry
+    (those whose last line in the file is an error)."""
     path = Path(run_dir) / f"{run_id}.jsonl"
     lines = read_lines_of(path) if path.exists() else []
     if not lines:
         raise RunRefused(f"cannot resume {run_id!r}: no run file with lines at {path}")
-    kinds = {(x.get("condition"), x.get("sealed")) for x in lines}
-    if kinds != {(condition, sealed)}:
-        want = f"{'sealed' if sealed else 'development'} {condition}"
-        raise RunRefused(f"cannot resume {run_id!r} as a {want} run: its lines are {sorted(map(str, kinds))}")
+    wanted = {"condition": condition, "sealed": sealed, "crowd_hash": crowd_hash, "prompt_hash": prompt_hash}
+    for name, value in wanted.items():
+        found = {x.get(name) for x in lines}
+        if found != {value}:
+            raise RunRefused(f"cannot resume {run_id!r}: its {name} is {sorted(map(str, found))}, this run's is "
+                             f"{value!r}")
+    found = {x.get("fingerprint") for x in lines}
+    if not found <= fingerprints:
+        raise RunRefused(f"cannot resume {run_id!r}: its fingerprint {sorted(map(str, found - fingerprints))} "
+                         "belongs to none of the given setups")
+    last: dict[tuple[str, str], str] = {}
+    for x in lines:
+        last[(x["fingerprint"], x.get("key"))] = x.get("status")
+    retry: dict[str, set[str]] = defaultdict(set)
+    for (fp, key), status in last.items():
+        if status == "error":
+            retry[fp].add(key)
+    return retry
 
 
 def _print_summary(condition: str, tally: dict[str, Counter]) -> None:
