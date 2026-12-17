@@ -30,6 +30,8 @@ SEED = 20261217
 
 ATTRIBUTION = ("Data: Twin-2K-500 (Toubia et al., 2025), Hugging Face LLM-Digital-Twin/Twin-2K-500, "
                "licensed CC BY 4.0.")
+LICENCE_NOTE = ("Licence: https://creativecommons.org/licenses/by/4.0/. Shares computed from the raw survey answers; "
+                "question wording as in the dataset.")
 REAL_SAMPLE = "2,058 US adults on Prolific, quota-matched to the US by age, sex and ethnicity"
 CONDITION_ORDER = {"crowd": 0, "faceless": 1, "direct": 2}
 
@@ -550,7 +552,8 @@ def _unreadable_section(groups: list[Group]) -> list[str]:
 
 def build_report(run_ids: list[str], run_dir: Path, out_dir: Path, *, prepared_dir: Path = PREPARED_DIR,
                  crowd_dir: Path = CROWD_DIR, sealed_path: Path = SEALED_PATH, b: int = B) -> Path:
-    """Write out_dir/<date>-<setup>.md for the run groups of run_ids and return its path."""
+    """Write out_dir/<date>-<HHMMSS>-<setup>.md for the run groups of run_ids and return its path. A report never
+    overwrites an earlier one: a name already taken gets -2, -3... after the time."""
     files = _read_run_dir(run_dir)
     unknown = [r for r in run_ids if r not in files]
     if unknown:
@@ -566,7 +569,8 @@ def build_report(run_ids: list[str], run_dir: Path, out_dir: Path, *, prepared_d
     sealed = sorted(json.loads(Path(sealed_path).read_text(encoding="utf-8")))
     dev = sorted({p.id for p in dataset.products} - set(sealed))
     setups = sorted({s for g in selected for s in g.setups}) or ["unknown"]
-    today = datetime.now(timezone.utc).date().isoformat()
+    now = datetime.now(timezone.utc)
+    today = now.date().isoformat()
 
     lines = [f"# Twin-2K-500 benchmark: {', '.join(setups)}", "",
              f"Generated {today} from {', '.join(sorted(run_ids))}.", ""]
@@ -576,10 +580,14 @@ def build_report(run_ids: list[str], run_dir: Path, out_dir: Path, *, prepared_d
     lines += _verdict_section(selected, list(everything.values()), dataset, sealed, Path(crowd_dir), b)
     lines += _side_section(selected, dataset, dev, sealed, Path(crowd_dir), b)
     lines += _unreadable_section(selected)
-    lines += ["_What this means (owner):_", "", "", ATTRIBUTION, ""]
+    lines += ["_What this means (owner):_", "", "", ATTRIBUTION, LICENCE_NOTE, ""]
 
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"{today}-{_safe('+'.join(setups))}.md"
+    stem, name, n = f"{today}-{now:%H%M%S}", _safe("+".join(setups)), 1
+    path = out_dir / f"{stem}-{name}.md"
+    while path.exists():
+        n += 1
+        path = out_dir / f"{stem}-{n}-{name}.md"
     path.write_text("\n".join(lines), encoding="utf-8")
     return path

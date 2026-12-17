@@ -8,8 +8,8 @@ import pytest
 
 from bench.twin2k import layout
 from bench.twin2k.__main__ import build_parser
-from bench.twin2k.report import (ATTRIBUTION, REAL_SAMPLE, build_report, crowd_adds_value, default_run_ids,
-                                 verdict_head)
+from bench.twin2k.report import (ATTRIBUTION, LICENCE_NOTE, REAL_SAMPLE, build_report, crowd_adds_value,
+                                 default_run_ids, verdict_head)
 
 YES, NO = layout.YES_LABEL, layout.NO_LABEL
 PRODUCTS = ["loop01", "loop02", "loop03", "loop04"]
@@ -162,7 +162,21 @@ def test_report_sections_and_attribution(env):
     assert "Retest" in text and "Sample floor" in text
     assert "median" in text.lower()
     assert "framing" in text
-    assert text.rstrip().endswith(ATTRIBUTION)
+    assert LICENCE_NOTE == ("Licence: https://creativecommons.org/licenses/by/4.0/. Shares computed from the raw "
+                            "survey answers; question wording as in the dataset.")
+    assert text.rstrip().endswith(ATTRIBUTION + "\n" + LICENCE_NOTE)
+
+
+def test_a_second_report_does_not_overwrite_the_first(env):
+    import re
+    _write_run(env["run_dir"], "20261217T100000Z-crowd", "crowd", False)
+    first = build_report(["20261217T100000Z-crowd"], env["run_dir"], env["out_dir"], prepared_dir=env["prepared_dir"],
+                         crowd_dir=env["crowd_dir"], sealed_path=env["sealed_path"], b=20)
+    second = build_report(["20261217T100000Z-crowd"], env["run_dir"], env["out_dir"],
+                          prepared_dir=env["prepared_dir"], crowd_dir=env["crowd_dir"],
+                          sealed_path=env["sealed_path"], b=20)
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}-\d{6}-prod\.md", first.name)
+    assert first != second and first.exists() and second.exists()
 
 
 def _floor_column(text: str, label: str) -> float:
