@@ -11,7 +11,7 @@ import json
 import os
 import threading
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -23,6 +23,7 @@ HERE = Path(__file__).resolve().parent
 DEFAULT_BRIEF = HERE / "brief.md"
 DEFAULT_OUT = HERE.parent / "data" / "twin2k"
 MIN_ENTITIES = 5
+MAX_FALLBACK_SHARE = 0.02
 SIMULATION_REQUIREMENT = (
     "Predict how different kinds of US shoppers would react to the prices this shop sets "
     "for everyday groceries and household goods."
@@ -137,6 +138,19 @@ def build_crowd(
             "The brief or the ontology did not give enough shopper types."
         )
 
+    # The persona maker quietly falls back to rule-based personas when the model
+    # fails (bad key, rate limit). Count those so a bad run is never frozen.
+    fallbacks = {"n": 0}
+    fb_lock = threading.Lock()
+    original_fallback = generator._generate_profile_rule_based
+
+    def counting_fallback(*a, **kw):
+        with fb_lock:
+            fallbacks["n"] += 1
+        return original_fallback(*a, **kw)
+
+    generator._generate_profile_rule_based = counting_fallback
+
     out_dir.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".jsonl.tmp")
     lock = threading.Lock()
@@ -160,9 +174,23 @@ def build_crowd(
                 fh.flush()
                 lines.append(line)
 
-        with ThreadPoolExecutor(max_workers=max(1, setup.concurrency)) as pool:
-            for f in [pool.submit(one, i) for i in range(n)]:
+        pool = ThreadPoolExecutor(max_workers=max(1, setup.concurrency))
+        try:
+            futures = [pool.submit(one, i) for i in range(n)]
+            for f in as_completed(futures):
                 f.result()
+        except BaseException:
+            pool.shutdown(wait=True, cancel_futures=True)  # stop spending calls
+            tmp.unlink(missing_ok=True)
+            raise
+        pool.shutdown(wait=True)
+
+    if fallbacks["n"] > MAX_FALLBACK_SHARE * n:
+        tmp.unlink(missing_ok=True)
+        raise RuntimeError(
+            f"{fallbacks['n']} of {n} personas fell back to rule-based generation "
+            f"(limit {MAX_FALLBACK_SHARE:.0%}). Check the persona model key and rate limits. Nothing was frozen."
+        )
 
     rows = sorted((json.loads(x) for x in lines), key=lambda r: r["persona_id"])
     tmp.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
@@ -171,6 +199,7 @@ def build_crowd(
     meta = {
         "date": date.today().isoformat(),
         "hash": h,
+        "rule_based_fallbacks": fallbacks["n"],
         "n": n,
         "persona_model": {"base_url": setup.persona.base_url, "model": setup.persona.model},
         "graph_id": graph_id,

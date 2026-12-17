@@ -38,13 +38,25 @@ class FakeProfile:
 
 
 class FakeGen:
+    fallback_ids = set()
+    fail_ids = set()
+    calls = 0
+
     def __init__(self, kinds):
         self.kinds = kinds
+
+    def _generate_profile_rule_based(self, *a, **kw):
+        return None
 
     def _is_individual_entity(self, t):
         return self.kinds.get(t.lower()) == "individual"
 
     def generate_profile_from_entity(self, entity, user_id, use_llm=True):
+        type(self).calls += 1
+        if user_id in self.fail_ids:
+            raise ValueError("boom")
+        if user_id in self.fallback_ids:
+            self._generate_profile_rule_based(entity)
         return FakeProfile(user_id, entity.name)
 
 
@@ -73,6 +85,13 @@ def make_services(n_ind=6, n_org=2):
         return FakeGen({t["name"].lower(): t["kind"] for t in ont["entity_types"]})
 
     return CrowdServices(gen_ontology, gen_graph, read_entities, make_gen), calls
+
+
+@pytest.fixture(autouse=True)
+def reset_fake():
+    FakeGen.fallback_ids, FakeGen.fail_ids, FakeGen.calls = set(), set(), 0
+    yield
+    FakeGen.fallback_ids, FakeGen.fail_ids, FakeGen.calls = set(), set(), 0
 
 
 @pytest.fixture
@@ -138,8 +157,32 @@ def test_hash_changes_with_brief_model_or_n():
 def test_meta_has_demographic_counts(tmp_path, brief):
     svc, _ = make_services()
     meta = meta_of(build(tmp_path, brief, svc, n=12))
+    assert meta["rule_based_fallbacks"] == 0
     assert meta["graph_id"] == "g1" and meta["ontology"]["entity_types"]
     assert meta["gender"] == {"male": 6, "female": 6}
     assert meta["country"] == {"US": 12}
     assert sum(meta["age_band"].values()) == 12
     assert meta["date"]
+
+
+def test_counts_rule_based_fallbacks_in_meta(tmp_path, brief):
+    svc, _ = make_services()
+    FakeGen.fallback_ids = {3, 40}
+    assert meta_of(build(tmp_path, brief, svc, n=300))["rule_based_fallbacks"] == 2
+
+
+def test_refuses_to_freeze_when_too_many_fallbacks(tmp_path, brief):
+    svc, _ = make_services()
+    FakeGen.fallback_ids = {1, 2, 3}  # 3 of 100 > 2%
+    with pytest.raises(RuntimeError, match="rule-based"):
+        build(tmp_path, brief, svc, n=100)
+    assert list((tmp_path / "out").glob("personas-*")) == []
+
+
+def test_worker_failure_cancels_pending_calls(tmp_path, brief):
+    svc, _ = make_services()
+    FakeGen.fail_ids = {0}
+    with pytest.raises(ValueError):
+        build(tmp_path, brief, svc, n=300)
+    assert FakeGen.calls < 30
+    assert list((tmp_path / "out").glob("personas-*")) == []
