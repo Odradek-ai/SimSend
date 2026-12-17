@@ -369,7 +369,7 @@ async def run(condition: str, setups: list[Setup], sealed: bool, max_cost: float
     resumed: set[str] | None = None  # when resuming: the fingerprints of the resumed run
     if resume is not None:
         resumed = _check_resumable(run_dir, resume, condition=condition, sealed=sealed, crowd_hash=c_hash,
-                                 prompt_hash=p_hash, fingerprints=set(fingerprints.values()))
+                                   prompt_hash=p_hash, fingerprints=set(fingerprints.values()))
     if sealed:
         for s in setups:
             # A sealed run that exists may only be resumed (same run ID); any other sealed run is refused.
@@ -389,7 +389,10 @@ async def run(condition: str, setups: list[Setup], sealed: bool, max_cost: float
         planned = plan_calls(condition, dataset, crowd, products, s)
         todo = [c for c in planned if (condition, fingerprints[s.name], c_hash, p_hash, c.key) not in done]
         if resumed is not None and fingerprints[s.name] not in resumed:
-            todo = []  # not part of the resumed run: resuming never adds a setup
+            # Not part of the resumed run: resuming never adds a setup.
+            print(f"{condition} on {s.name}: not part of run {resume}, nothing to run")
+            plans.append((s, []))
+            continue
         cost = estimate_cost(todo, s)
         total_cost = None if cost is None or total_cost is None else total_cost + cost
         print(f"{condition} on {s.name}: {len(planned)} calls planned, {len(planned) - len(todo)} already done, "

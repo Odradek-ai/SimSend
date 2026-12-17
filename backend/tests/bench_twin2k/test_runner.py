@@ -648,7 +648,7 @@ def test_interrupted_sealed_run_can_be_finished_with_resume(env, capsys):
     assert "nothing to run" in capsys.readouterr().out.lower()
 
 
-def test_resume_never_adds_keys_outside_the_runs_plan(env):
+def test_resume_never_adds_keys_outside_the_runs_plan(env, capsys):
     first, _ = _run(env, sealed=True, fake=FakeLLM(_failing_on("loop03")))
     path = env.runs / f"{first}.jsonl"
     lines = [json.loads(x) for x in path.read_text().splitlines()]
@@ -661,6 +661,7 @@ def test_resume_never_adds_keys_outside_the_runs_plan(env):
                                       _setup())}
     other = _setup(twitter=_model("another-model"), name="other")  # given, but not part of the resumed run
     _, fake = _run(env, sealed=True, resume=first, setups=[_setup(), other])
+    assert f"crowd on other: not part of run {first}, nothing to run" in capsys.readouterr().out
     called = _lines(env, first)[3:]
     # Both kept lines are errors (every sealed call failed), so the whole plan is asked again, and nothing else.
     assert {x["key"] for x in called} == plan and len(called) == len(plan) == len(fake.requests)
