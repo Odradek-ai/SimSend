@@ -28,7 +28,7 @@ W4_ANSWER_COLUMN = "{position}_Q295"  # wave 4 answer, keyed by display position
 REFERENCE_RESPONDENT = "1"  # TWIN_ID whose display order the catalogue's QID9_1..QID9_40 follow
 N_PRICE_POINTS = 11  # each loop has 11 distinct prices across people: 0% to 200% of regular in 20% steps
 REGULAR_PRICE_INDEX = 5  # the 6th of the 11 sorted prices (100%) is the regular price
-YES_LABEL = "Yes, I would purchase the product"  # answer option 1
+YES_LABEL = "Yes, I would purchase the product"  # answer option 1 (every QID9_n has exactly these 2)
 NO_LABEL = "No, I would not purchase the product"  # answer option 2
 # The catalogue's QID9_n text; category and name differ per product, the price is respondent 1's.
 CATALOGUE_PRICING_TEXT = re.compile(
@@ -36,12 +36,8 @@ CATALOGUE_PRICING_TEXT = re.compile(
     r"and you see the following product in that category: (?P<name>.+)\. The product is priced at: "
     r"(?P<price>.+?)\. Would you or would you not purchase this product\?$"
 )
-# The survey's purchase wording with slots. The survey also named a product category first ("Please consider the
-# following product category: X."); Product has no category, so that sentence and "in that category" are dropped.
-PRICING_WORDING = (
-    "Suppose you are in a grocery store, and you see the following product: {product}. "
-    "The product is priced at: {price}. Would you or would you not purchase this product?"
-)
+# Dataset.pricing_question is built from this text: the matched category, name and price become the
+# {category}, {product} and {price} slots; the rest stays word for word and must be the same for all 40.
 
 
 def product_id(loop: int) -> str:

@@ -98,8 +98,51 @@ def test_products_have_names_and_regular_prices():
     assert by_id["loop02"].name == "Test Pain Caplets, 100 Ct"
     assert by_id["loop02"].regular_price == 2.5
     assert by_id["loop05"].regular_price == 10.0
-    assert "{product}" in ds.pricing_question and "{price}" in ds.pricing_question
-    assert ds.pricing_question == layout.PRICING_WORDING
+    assert by_id["loop07"].category == "Dairy Products"
+    assert by_id["loop02"].category == "Pain Remedies"
+    assert by_id["loop05"].category == "Cat Food"
+
+
+def test_pricing_question_is_the_catalogue_wording_with_slots():
+    ds = load(FIXTURE)
+    q = ds.pricing_question
+    assert all(slot in q for slot in ("{category}", "{product}", "{price}"))
+    assert q.startswith("Please consider the following product category: {category}.")
+    assert "in that category: {product}." in q
+    assert q.endswith("Would you or would you not purchase this product?")
+    # Respondent 1's first product (QID9_1) is loop 2 at $2.00: the template reproduces the catalogue text exactly.
+    cat = {e["QuestionID"]: e for e in json.loads((FIXTURE / "question_catalog.json").read_text())}
+    p = {p.id: p for p in ds.products}["loop02"]
+    assert q.format(category=p.category, product=p.name, price="$2.00") == cat["QID9_1"]["QuestionText"]
+
+
+def test_pricing_question_must_be_the_same_for_every_product(tmp_path):
+    d = _copy(tmp_path)
+    path = d / "question_catalog.json"
+    cat = json.loads(path.read_text())
+    for q in cat:
+        if q["QuestionID"] == "QID9_2":
+            q["QuestionText"] = q["QuestionText"].replace("Would you or would you not", "Would you")
+    path.write_text(json.dumps(cat))
+    with pytest.raises(DataError, match="QID9_2"):
+        load(d)
+
+
+def test_pricing_options_come_from_the_catalogue():
+    ds = load(FIXTURE)
+    assert ds.pricing_options == (layout.YES_LABEL, layout.NO_LABEL)
+
+
+def test_pricing_options_that_differ_raise(tmp_path):
+    d = _copy(tmp_path)
+    path = d / "question_catalog.json"
+    cat = json.loads(path.read_text())
+    for q in cat:
+        if q["QuestionID"] == "QID9_3":
+            q["Options"] = ["Yes", "No"]
+    path.write_text(json.dumps(cat))
+    with pytest.raises(DataError, match="QID9_3"):
+        load(d)
 
 
 def test_experiments_have_arms_with_counts_or_values():

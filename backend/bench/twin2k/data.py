@@ -27,6 +27,7 @@ class Product:
     id: str
     name: str
     regular_price: float
+    category: str  # the survey's product category, e.g. "Dairy Products"
 
 
 @dataclass(frozen=True)
@@ -66,7 +67,8 @@ class Dataset:
     products: list[Product]
     cells: list[Cell]
     experiments: list[Experiment]
-    pricing_question: str  # the survey's wording, with {product} and {price} slots
+    pricing_question: str  # the survey's wording, with {category}, {product} and {price} slots
+    pricing_options: tuple[str, ...]  # the survey's answer options, yes first
     respondents_used: int = 0  # people in the pricing study
     respondents_skipped: int = 0  # people left out of it (damaged randDollarsString)
 
@@ -167,20 +169,40 @@ def _entries(text: str, n_products: int) -> list[tuple[int, float]] | None:
 # --- Pricing -------------------------------------------------------------------------------------------------------
 
 
-def _catalogue_products(catalogue: dict[str, dict]) -> list[tuple[str, str, float]]:
-    """(QuestionID, product name, respondent 1's price) for QID9_1..QID9_n, in order."""
+def _template(m: re.Match) -> str:
+    """The matched text with its category, name and price spans turned into format slots."""
+    text, out, pos = m.string, [], 0
+    for group, slot in (("category", "{category}"), ("name", "{product}"), ("price", "{price}")):
+        out += [text[pos:m.start(group)].replace("{", "{{").replace("}", "}}"), slot]
+        pos = m.end(group)
+    out.append(text[pos:].replace("{", "{{").replace("}", "}}"))
+    return "".join(out)
+
+
+def _catalogue_products(catalogue: dict[str, dict]):
+    """For QID9_1..QID9_n, in order: (QuestionID, category, name, respondent 1's price), plus the shared question
+    template and answer options."""
     numbered = sorted((int(m.group(1)), qid) for qid in catalogue if (m := layout.PRICING_QID.match(qid)))
     if not numbered:
         raise DataError(f"{layout.CATALOGUE_FILE}: no pricing questions (QID9_n)")
     if [k for k, _ in numbered] != list(range(1, len(numbered) + 1)):
         raise DataError(f"{layout.CATALOGUE_FILE}: pricing questions are not QID9_1..QID9_{len(numbered)}")
-    out = []
+    out, template = [], None
+    expected_options = (layout.YES_LABEL, layout.NO_LABEL)
     for _, qid in numbered:
         m = layout.CATALOGUE_PRICING_TEXT.match(str(catalogue[qid].get("QuestionText", "")).strip())
         if not m:
             raise DataError(f"{layout.CATALOGUE_FILE}: {qid} text does not match the pricing wording")
-        out.append((qid, m["name"].strip(), _price(m["price"])))
-    return out
+        this = _template(m)
+        if template is None:
+            template = this
+        elif this != template:
+            raise DataError(f"{layout.CATALOGUE_FILE}: {qid} wording differs from QID9_1's")
+        options = tuple(catalogue[qid].get("Options") or ())
+        if options != expected_options:
+            raise DataError(f"{layout.CATALOGUE_FILE}: {qid} options {list(options)} are not {list(expected_options)}")
+        out.append((qid, m["category"].strip(), m["name"].strip(), _price(m["price"])))
+    return out, template, expected_options
 
 
 def _tally(counts, key, answer: str, file: str, column: str) -> None:
@@ -196,7 +218,7 @@ def _tally(counts, key, answer: str, file: str, column: str) -> None:
 
 
 def _load_pricing(data_dir: Path, catalogue: dict[str, dict]):
-    listed = _catalogue_products(catalogue)
+    listed, template, options = _catalogue_products(catalogue)
     n = len(listed)
     w3 = _require(data_dir / layout.RAW_W3_FILE)
     w4 = _require(data_dir / layout.RAW_W4_FILE)
@@ -219,11 +241,13 @@ def _load_pricing(data_dir: Path, catalogue: dict[str, dict]):
         raise DataError(f"{w3.name}: respondent {layout.REFERENCE_RESPONDENT} is missing or has a damaged "
                         f"{layout.PRICE_STRING_COLUMN}; cannot map catalogue products to loops")
     names: dict[int, str] = {}
-    for (qid, name, listed_price), (loop, price) in zip(listed, reference):
+    categories: dict[int, str] = {}
+    for (qid, category, name, listed_price), (loop, price) in zip(listed, reference):
         if listed_price != price:
             raise DataError(f"{qid}: catalogue price ${listed_price:.2f} differs from respondent "
                             f"{layout.REFERENCE_RESPONDENT}'s ${price:.2f} for loop {loop}")
         names[loop] = name
+        categories[loop] = category
 
     points: dict[int, set[float]] = defaultdict(set)
     for twin, entries in kept.items():
@@ -264,11 +288,11 @@ def _load_pricing(data_dir: Path, catalogue: dict[str, dict]):
         for (loop, price), answer, col in zip(entries, answers, w4_cols):
             _tally(counts, (loop, index_of[loop][price], "w4"), answer, w4.name, col)
 
-    products = sorted((Product(layout.product_id(loop), names[loop], ladders[loop][layout.REGULAR_PRICE_INDEX])
-                       for loop in loops), key=lambda p: p.id)
+    products = sorted((Product(layout.product_id(loop), names[loop], ladders[loop][layout.REGULAR_PRICE_INDEX],
+                               categories[loop]) for loop in loops), key=lambda p: p.id)
     cells = [Cell(layout.product_id(loop), i, ladders[loop][i], wave, *counts[(loop, i, wave)])
              for wave in WAVES for loop in loops for i in range(layout.N_PRICE_POINTS)]
-    return products, cells, len(kept), skipped
+    return products, cells, template, options, len(kept), skipped
 
 
 # --- Experiments ---------------------------------------------------------------------------------------------------
@@ -345,6 +369,6 @@ def load(data_dir: Path) -> Dataset:
     catalogue = _catalogue(data_dir)
     for rel in (layout.RAW_W3_FILE, layout.RAW_W4_FILE, layout.EXPERIMENTS_FILE):
         _require(data_dir / rel)
-    products, cells, used, skipped = _load_pricing(data_dir, catalogue)
+    products, cells, template, options, used, skipped = _load_pricing(data_dir, catalogue)
     experiments = _load_experiments(data_dir, catalogue)
-    return Dataset(products, cells, experiments, layout.PRICING_WORDING, used, skipped)
+    return Dataset(products, cells, experiments, template, options, used, skipped)
